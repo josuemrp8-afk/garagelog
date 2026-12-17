@@ -168,7 +168,14 @@ function formatMileage(input) {
   input.setSelectionRange(caret, caret);
 }
 const saveLocal = () => localStorage.setItem(KEY, JSON.stringify(db));
-const save = () => { db.ts = Date.now(); saveLocal(); scheduleCloud(); };
+// Per-vehicle sync: each vehicle carries v.ts, stamped here when its data changes,
+// so two devices editing different cars merge instead of overwriting each other.
+let vehSnapshot = new Map();
+function snapshotVehicles() { vehSnapshot = new Map(db.vehicles.map(v => [v.id, JSON.stringify({ ...v, ts: 0 })])); }
+function stampChangedVehicles(now) {
+  for (const v of db.vehicles) if (vehSnapshot.get(v.id) !== JSON.stringify({ ...v, ts: 0 })) v.ts = now;
+}
+const save = () => { const now = Date.now(); stampChangedVehicles(now); db.ts = now; saveLocal(); snapshotVehicles(); scheduleCloud(); };
 
 // Cloud backup: private GitHub Gist, written by the user's own token (stored only on this device).
 const CK = 'garagelog.cloud';
@@ -185,8 +192,39 @@ async function gh(path, opt = {}) {
   if (!r.ok) { const e = new Error(r.status === 401 ? 'Invalid token' : 'GitHub error ' + r.status); e.status = r.status; throw e; }
   return r.json();
 }
-async function backupNow(quiet, retried) {
-  const c = cloud(); if (!c.token) return;
+// Merge two databases vehicle-by-vehicle: newer v.ts wins per car, deletions
+// travel as tombstones (db.deleted: id -> timestamp) so they are not resurrected.
+function mergeDb(local, remote) {
+  const deleted = { ...(local.deleted || {}) };
+  for (const [id, ts] of Object.entries(remote.deleted || {})) deleted[id] = Math.max(deleted[id] || 0, +ts || 0);
+  const byId = new Map();
+  for (const v of remote.vehicles) byId.set(v.id, v);
+  const vehicles = [];
+  for (const v of local.vehicles) {
+    const r = byId.get(v.id);
+    vehicles.push(r && (r.ts || 0) > (v.ts || 0) ? r : v);
+    byId.delete(v.id);
+  }
+  for (const v of byId.values()) vehicles.push(v);
+  const kept = vehicles.filter(v => !(deleted[v.id] > 0 && deleted[v.id] >= (v.ts || 0)));
+  const ts = Math.max(local.ts || 0, remote.ts || 0, ...kept.map(v => v.ts || 0), ...Object.values(deleted));
+  return { ...local, vehicles: kept, deleted, ts,
+    sel: kept.some(v => v.id === local.sel) ? local.sel : kept[0]?.id || null };
+}
+const dataJson = d => JSON.stringify({ vehicles: d.vehicles, deleted: d.deleted || {} });
+async function fetchRemote() {
+  const g = await gh('/gists/' + cloud().gist), f = g.files['garagelog.json'];
+  return normalizeDb(JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content));
+}
+function adoptDb(next) {
+  const changed = dataJson(next) !== dataJson(db);
+  db = next; saveLocal(); snapshotVehicles();
+  if (changed && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render();
+  return changed;
+}
+let syncing = false, cloudOverwriteNext = false;
+async function writeCloud(retried) {
+  const c = cloud();
   db.ts = db.ts || Date.now();
   const body = { files: { 'garagelog.json': { content: JSON.stringify(db) } } };
   try {
@@ -194,9 +232,23 @@ async function backupNow(quiet, retried) {
     else c.gist = (await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'GarageLog backup', public: false, ...body }) })).id;
     c.last = new Date().toLocaleString(); c.err = ''; setCloud(c);
   } catch (e) {
-    if (e.status === 404 && c.gist && !retried) { c.gist = ''; setCloud(c); return backupNow(quiet, true); }
-    c.err = e.message; setCloud(c); if (!quiet) toast(e.message);
+    if (e.status === 404 && c.gist && !retried) { c.gist = ''; setCloud(c); return writeCloud(true); }
+    throw e;
   }
+}
+// Push = fetch, merge per-vehicle, then write, so a push never clobbers another
+// device's edits. Explicit overwrites (import, declining a restore) skip the merge.
+async function backupNow(quiet, overwrite) {
+  const c = cloud(); if (!c.token || syncing) return;
+  syncing = true;
+  try {
+    if (c.gist && !overwrite && !cloudOverwriteNext) adoptDb(mergeDb(db, await fetchRemote()));
+    cloudOverwriteNext = false;
+    await writeCloud();
+  } catch (e) {
+    const n = cloud(); n.err = e.message; setCloud(n); if (!quiet) toast(e.message);
+  }
+  syncing = false;
   if (db.tab === 'car' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render();
 }
 function connectCloud(e) {
@@ -206,11 +258,13 @@ function connectCloud(e) {
   gh('/gists?per_page=100').then(async list => {
     const found = list.find(g => g.description === 'GarageLog backup' && g.files['garagelog.json']);
     const nc = cloud();
+    let overwrite = false;
     if (found) {
       nc.gist = found.id; setCloud(nc);
       if (confirm('An existing cloud backup was found. Restore it onto this device? (Cancel keeps this device\'s data and overwrites the backup.)')) return restoreCloud(true);
+      overwrite = true;
     }
-    await backupNow(); render();
+    await backupNow(false, overwrite); render();
   }).catch(err => { setCloud(prev); toast(err.message); });
 }
 // Validate/normalize an imported or restored database so malformed data can't crash render() or smuggle unsafe ids.
@@ -220,7 +274,7 @@ function normalizeDb(d) {
   const seen = new Set();
   d.vehicles = d.vehicles.filter(v => v && typeof v === 'object').map(v => {
     v.id = safeId(v.id); while (seen.has(v.id)) v.id = uid(); seen.add(v.id);
-    v.name = String(v.name || 'Car'); v.vin = String(v.vin || ''); v.odo = +v.odo || 0;
+    v.name = String(v.name || 'Car'); v.vin = String(v.vin || ''); v.odo = +v.odo || 0; v.ts = +v.ts || 0;
     if (!v.info || typeof v.info !== 'object') v.info = {};
     for (const k of ['logs', 'reminders', 'tires']) if (!Array.isArray(v[k])) v[k] = [];
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
@@ -228,6 +282,10 @@ function normalizeDb(d) {
     for (const t of v.tires) { t.id = safeId(t.id); t.set = String(t.set || ''); if (!Array.isArray(t.hist)) t.hist = []; if (!['Stored', 'Retired', ...POS].includes(t.pos)) t.pos = 'Stored'; }
     return v;
   });
+  const rawDeleted = (d.deleted && typeof d.deleted === 'object' && !Array.isArray(d.deleted)) ? d.deleted : {};
+  d.deleted = {};
+  for (const [id, ts] of Object.entries(rawDeleted)) if (/^[A-Za-z0-9_-]+$/.test(id) && +ts > 0) d.deleted[id] = +ts;
+  d.vehicles = d.vehicles.filter(v => !(d.deleted[v.id] > 0 && d.deleted[v.id] >= (v.ts || 0)));
   if (!TABS.some(([k]) => k === d.tab)) d.tab = 'home';
   if (!d.vehicles.some(v => v.id === d.sel)) d.sel = d.vehicles[0]?.id || null;
   d.ts = +d.ts || 0;
@@ -239,25 +297,19 @@ async function restoreCloud(skipConfirm) {
     const g = await gh('/gists/' + cloud().gist);
     const f = g.files['garagelog.json'];
     const d = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content);
-    db = normalizeDb(d); localStorage.setItem(KEY, JSON.stringify(db)); render(); toast('Restored from cloud.');
+    db = normalizeDb(d); saveLocal(); snapshotVehicles(); render(); toast('Restored from cloud.');
   } catch (e) { toast(e.message); }
 }
-// Cross-device sync: newest copy (db.ts) wins. Runs on open and whenever the app regains focus.
-let syncing = false;
+// Cross-device sync: merge per-vehicle (see mergeDb). Runs on open and on focus.
 async function syncCloud() {
   const c = cloud(); if (!c.token || !c.gist || syncing || cloudTimer) return;
   syncing = true;
   try {
-    const g = await gh('/gists/' + c.gist), f = g.files['garagelog.json'];
-    const remote = normalizeDb(JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content));
-    if ((remote.ts || 0) > (db.ts || 0)) {
-      const { sel, tab } = db;
-      db = remote; db.tab = tab || 'home';
-      db.sel = remote.vehicles.some(v => v.id === sel) ? sel : remote.vehicles[0]?.id || null;
-      localStorage.setItem(KEY, JSON.stringify(db));
-      const n = cloud(); n.last = new Date().toLocaleString(); n.err = ''; setCloud(n);
-      if (!document.activeElement || !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName || '')) render();
-    } else if ((db.ts || 0) > (remote.ts || 0)) await backupNow(true);
+    const remote = await fetchRemote();
+    const merged = mergeDb(db, remote);
+    adoptDb(merged);
+    if (dataJson(merged) !== dataJson(remote)) await writeCloud();
+    const n = cloud(); n.last = new Date().toLocaleString(); n.err = ''; setCloud(n);
   } catch (e) { const n = cloud(); n.err = e.message; setCloud(n); }
   syncing = false;
 }
@@ -271,12 +323,13 @@ const daysTo = d => Math.round((d - new Date()) / 864e5);
 
 function lastLog(v, name) {
   return v.logs.filter(l => l.type.toLowerCase() === name.toLowerCase())
-    .sort((a, b) => b.odo - a.odo || b.date.localeCompare(a.date))[0];
+    .sort((a, b) => b.date.localeCompare(a.date) || b.odo - a.odo)[0];
 }
 
 function status(v, name, mi, mo) {
   const last = lastLog(v, name);
   if (!last) return { cls: 'none', label: 'No record', sort: -1e9, text: 'Never logged' };
+  if (!mi && !mo) return { cls: 'none', label: 'No interval', sort: 1e9, text: `Last ${last.date} @ ${fmt(last.odo)} mi` };
   const parts = []; let cls = 'ok', sort = 1e9;
   if (mi) {
     const left = last.odo + mi - v.odo; sort = Math.min(sort, left);
@@ -296,6 +349,7 @@ function tireMiles(v, t) {
 }
 
 function setPos(v, t, pos) {
+  if (t.pos === pos) return;
   const open = t.hist.find(h => h.end == null);
   if (open) open.end = v.odo;
   t.pos = pos;
@@ -434,7 +488,7 @@ function backupCards() {
 
 function setOdo(e) { e.preventDefault(); veh().odo = parseMileage(new FormData(e.target).get('odo')); save(); render(); }
 function quickLog(name) { name = decodeURIComponent(name); db.tab = 'log'; saveLocal(); render(); document.querySelector('[name=type]').value = name; document.querySelector('[name=notes]').focus(); }
-function delRem(id) { const v = veh(); v.reminders = v.reminders.filter(r => r.id !== id); save(); render(); }
+function delRem(id) { if (!confirm('Remove this reminder?')) return; const v = veh(); v.reminders = v.reminders.filter(r => r.id !== id); save(); render(); }
 function setServiceSchedule(schedule) {
   if (!is2001Miata(veh()) || !veh().miataUSMarket || !['', 'normal', 'severe', 'puerto-rico'].includes(schedule)) return toast('Invalid service schedule.');
   veh().serviceSchedule = schedule;
@@ -480,6 +534,7 @@ function addPast(e, i) {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target)), v = veh(), m = getMilestones(veh())[i];
   const odo = parseMileage(f.odo);
+  if (!f.date || f.date > today() || !(odo >= 0)) return toast('Enter a valid date (not in the future) and mileage.');
   v.logs.push({ id: uid(), type: m.name, date: f.date, odo, cost: '', parts: '', notes: f.notes });
   if (odo > v.odo) v.odo = odo;
   if (f.rem && !m.manualOnly && !v.reminders.some(r => r.name.toLowerCase() === m.name.toLowerCase())) v.reminders.push({ id: uid(), name: m.name, mi: m.mi, mo: m.mo });
@@ -489,7 +544,11 @@ function addPast(e, i) {
 function addLog(e) {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target)), v = veh();
+  if (!f.date || f.date > today()) return toast('Service date cannot be in the future.');
+  if (f.cost && !(+f.cost >= 0)) return toast('Cost cannot be negative.');
+  if ((f.rmi && !(+f.rmi > 0)) || (f.rmo && !(+f.rmo > 0))) return toast('Reminder interval must be more than zero.');
   const l = { id: uid(), type: f.type.trim(), date: f.date, odo: parseMileage(f.odo), cost: f.cost, parts: f.parts, notes: f.notes };
+  if (!(l.odo >= 0)) return toast('Enter a valid mileage.');
   v.logs.push(l);
   if (l.odo > v.odo) v.odo = l.odo;
   if (f.rmi || f.rmo) {
@@ -505,6 +564,7 @@ function addTires(e) {
   const f = Object.fromEntries(new FormData(e.target)), v = veh();
   const wheels = POS.filter(p => f['w_' + p]);
   if (!wheels.length) return toast('Pick at least one wheel.');
+  if (!f.unk && f.offset && !(+f.offset >= 0)) return toast('Miles already on the tires cannot be negative.');
   const mountTo = wheels.filter(p => f['w_' + p] === 'on');
   const busy = v.tires.filter(t => mountTo.includes(t.pos) && t.set !== f.set.trim());
   if (busy.length && !confirm(`${busy.length} tire(s) from another set are on those wheels. Move them to Stored?`)) return;
@@ -530,6 +590,7 @@ function editOffset(id) {
   const t = veh().tires.find(x => x.id === id);
   const a = prompt('Miles on this tire before using the app. Leave blank if unknown:', t.unk ? '' : t.offset || 0);
   if (a === null) return;
+  if (a.trim() !== '' && !(+a >= 0)) return toast('Enter a number of miles, or leave blank if unknown.');
   t.unk = a.trim() === ''; t.offset = t.unk ? 0 : +a || 0; save(); render();
 }
 const lastPosOf = t => t.hist.length ? t.hist[t.hist.length - 1].pos : (t.lastPos || '');
@@ -608,7 +669,7 @@ async function loadRecalls(v = veh()) {
   }
 }
 function renameCar() { const n = prompt('New name:', veh().name); if (n) { veh().name = n; save(); render(); } }
-function delCar() { if (confirm('Delete this car and ALL its data?')) { db.vehicles = db.vehicles.filter(v => v.id !== db.sel); db.sel = db.vehicles[0]?.id || null; save(); render(); } }
+function delCar() { if (confirm('Delete this car and ALL its data?')) { (db.deleted ||= {})[db.sel] = Date.now(); db.vehicles = db.vehicles.filter(v => v.id !== db.sel); db.sel = db.vehicles[0]?.id || null; save(); render(); } }
 
 function exportData() {
   const a = document.createElement('a');
@@ -620,11 +681,13 @@ function importData(e) {
   f.text().then(t => {
     const d = normalizeDb(JSON.parse(t));
     if (!confirm('Import this backup? It replaces the data on this device and will be backed up to the cloud.')) return;
-    db = d; save(); render();
+    db = d; cloudOverwriteNext = true; save(); snapshotVehicles(); render();
   }).catch(() => toast('Invalid backup file.'));
 }
 
-if (!db.sel && db.vehicles[0]) db.sel = db.vehicles[0].id;
+try { db = normalizeDb(db); } catch { db = { vehicles: [], sel: null, tab: 'home' }; }
+for (const v of db.vehicles) if (!v.ts) v.ts = db.ts || 0;
+snapshotVehicles();
 render();
 syncCloud();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
