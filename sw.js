@@ -1,5 +1,5 @@
 const C = 'garagelog-v2';
-const FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.svg', 'icon-maskable.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C)
     .then(c => Promise.allSettled(FILES.map(f => c.add(f))))
