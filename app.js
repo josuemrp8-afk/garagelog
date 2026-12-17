@@ -276,9 +276,12 @@ function normalizeDb(d) {
     v.id = safeId(v.id); while (seen.has(v.id)) v.id = uid(); seen.add(v.id);
     v.name = String(v.name || 'Car'); v.vin = String(v.vin || ''); v.odo = +v.odo || 0; v.ts = +v.ts || 0;
     if (!v.info || typeof v.info !== 'object') v.info = {};
-    for (const k of ['logs', 'reminders', 'tires']) if (!Array.isArray(v[k])) v[k] = [];
+    for (const k of ['logs', 'reminders', 'tires', 'checks']) if (!Array.isArray(v[k])) v[k] = [];
+    v.color = CAR_COLORS.includes(v.color) ? v.color : CAR_COLORS[0];
+    v.notes = String(v.notes || ''); v.milesPerYear = Math.max(0, +v.milesPerYear || 0);
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
-    for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; }
+    for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; r.guide = /^https?:\/\//i.test(r.guide || '') ? String(r.guide) : ''; }
+    v.checks = v.checks.filter(c => c && typeof c === 'object').map(c => ({ id: safeId(c.id), text: String(c.text || ''), done: !!c.done })).filter(c => c.text);
     for (const t of v.tires) { t.id = safeId(t.id); t.set = String(t.set || ''); if (!Array.isArray(t.hist)) t.hist = []; if (!['Stored', 'Retired', ...POS].includes(t.pos)) t.pos = 'Stored'; }
     return v;
   });
@@ -326,6 +329,60 @@ function lastLog(v, name) {
     .sort((a, b) => b.date.localeCompare(a.date) || b.odo - a.odo)[0];
 }
 
+const CAR_COLORS = ['#f59e0b', '#38bdf8', '#34d399', '#f472b6', '#a78bfa', '#fb7185', '#facc15', '#94a3b8'];
+const carColor = v => CAR_COLORS.includes(v.color) ? v.color : CAR_COLORS[0];
+const dot = v => `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${carColor(v)};margin-right:6px"></span>`;
+const fmtDate = d => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+// Projected due date: time interval vs. mileage interval at the car's miles/year, whichever comes first.
+function dueInfo(v, r) {
+  const last = lastLog(v, r.name);
+  if (!last || (!r.mi && !r.mo)) return null;
+  const dueOdo = r.mi ? last.odo + r.mi : null;
+  const dates = [];
+  if (r.mo) dates.push(addMonths(last.date, r.mo));
+  if (dueOdo != null && v.milesPerYear > 0) dates.push(new Date(Date.now() + (dueOdo - v.odo) / v.milesPerYear * 365.25 * 864e5));
+  const dueDate = dates.length ? new Date(Math.min(...dates)) : null;
+  return { last, dueOdo, dueDate, days: dueDate ? daysTo(dueDate) : null };
+}
+function dueLine(v, r) {
+  const d = dueInfo(v, r);
+  if (!d) return '';
+  const parts = [d.dueDate && fmtDate(d.dueDate), d.dueOdo != null && fmt(d.dueOdo) + ' mi'].filter(Boolean);
+  return parts.length ? `<div><b>${parts.join(' · ')}</b>${d.days != null ? ` <span class="mu">(${d.days < 0 ? -d.days + ' days overdue' : d.days === 0 ? 'due today' : 'in ' + d.days + ' days'})</span>` : ''}</div>` : '';
+}
+function nextUp() {
+  const items = [];
+  for (const v of db.vehicles) for (const r of v.reminders) {
+    const d = dueInfo(v, r);
+    if (d) items.push({ v, r, d, s: status(v, r.name, r.mi, r.mo) });
+  }
+  return items.sort((a, b) => (a.d.days ?? 1e9) - (b.d.days ?? 1e9));
+}
+function addCheck(e) {
+  e.preventDefault();
+  const text = new FormData(e.target).get('text').trim();
+  if (!text) return;
+  (veh().checks ||= []).push({ id: uid(), text, done: false });
+  save(); render();
+}
+function toggleCheck(id) { const c = veh().checks.find(c => c.id === id); if (c) c.done = !c.done; save(); render(); }
+function delCheck(id) { veh().checks = veh().checks.filter(c => c.id !== id); save(); render(); }
+function setCarColor(c) { veh().color = c; save(); render(); }
+function setMilesPerYear(e) {
+  e.preventDefault();
+  const n = +new FormData(e.target).get('mpy');
+  if (!(n >= 0)) return toast('Miles per year cannot be negative.');
+  veh().milesPerYear = n; save(); render();
+}
+function setCarNotes(el) { veh().notes = el.value; save(); }
+function setGuide(id) {
+  const r = veh().reminders.find(r => r.id === id);
+  const url = prompt('Guide link (video or manual URL), blank to remove:', r.guide || '');
+  if (url === null) return;
+  if (url.trim() && !/^https?:\/\//i.test(url.trim())) return toast('Enter a full http(s) link.');
+  r.guide = url.trim(); save(); render();
+}
+
 function status(v, name, mi, mo) {
   const last = lastLog(v, name);
   if (!last) return { cls: 'none', label: 'No record', sort: -1e9, text: 'Never logged' };
@@ -371,7 +428,7 @@ $('#addveh').onclick = addVehicle;
 function addVehicle() {
   const name = prompt('Car nickname (e.g. "Miata"):');
   if (!name) return;
-  const v = { id: uid(), name, vin: '', odo: 0, info: {}, logs: [], reminders: [], tires: [] };
+  const v = { id: uid(), name, vin: '', odo: 0, info: {}, logs: [], reminders: [], tires: [], checks: [], color: CAR_COLORS[db.vehicles.length % CAR_COLORS.length], notes: '', milesPerYear: 0 };
   db.vehicles.push(v); db.sel = v.id; db.tab = 'car'; save(); render();
 }
 
@@ -380,13 +437,19 @@ const views = {
     const list = v.reminders.map(r => ({ r, s: status(v, r.name, r.mi, r.mo) })).sort((a, b) => a.s.sort - b.s.sort);
     const hasGuide = is2001Miata(v) || is2013Sonic(v) || canConfirm2023Gti(v);
     const guide = hasGuide ? getMilestones(v) : [];
-    return `<div class="card"><div class="row"><div><h3>Odometer</h3><div class="mu">Update before each task</div></div>
+    const up = nextUp().slice(0, 8);
+    const checks = v.checks || [];
+    return `${up.length ? `<h2>Next up — all cars</h2>${up.map(({ v: cv, r, s }) => `<div class="card" style="border-left:4px solid ${carColor(cv)}"><div class="row"><h3>${dot(cv)}${esc(cv.name)} · ${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>${dueLine(cv, r)}<div class="mu">${s.text}</div></div>`).join('')}` : ''}
+      <div class="card"><div class="row"><h3>Pending checks — ${esc(v.name)}</h3><span class="mu">${checks.filter(c => !c.done).length} open</span></div>
+      ${checks.map(c => `<div class="row"><label style="flex:1"><input type="checkbox" style="width:auto" ${c.done ? 'checked' : ''} onchange="toggleCheck('${c.id}')"> <span style="${c.done ? 'text-decoration:line-through;color:var(--mu)' : ''}">${esc(c.text)}</span></label><button class="del" onclick="delCheck('${c.id}')">✕</button></div>`).join('')}
+      <form class="row" onsubmit="addCheck(event)"><input name="text" placeholder="Something to check or decide…" required><button class="sec">Add</button></form></div>
+      <div class="card"><div class="row"><div><h3>Odometer</h3><div class="mu">Update before each task</div></div>
       <form class="row" onsubmit="setOdo(event)" style="width:55%"><input name="odo" type="text" inputmode="numeric" pattern="[0-9]+(,[0-9]{3})*" title="Enter mileage as whole numbers" oninput="formatMileage(this)" value="${mileageValue(v.odo)}" required><button>Save</button></form></div></div>
       <h2>Upcoming maintenance</h2>
       ${list.map(({ r, s }) => `<div class="card"><div class="row"><h3>${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>
-        <div class="mu">Every ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}</div><div>${s.text}</div>
+        <div class="mu">Every ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}</div>${dueLine(v, r)}<div>${s.text}</div>
         ${hasGuide && !guide.some(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly && m.mi === r.mi && m.mo === r.mo) ? '<div class="mu">Review this reminder against the manufacturer schedule in Service guide; it may differ or not be covered.</div>' : ''}
-        <div class="row"><button class="sec" onclick="quickLog('${encArg(r.name)}')">Log it now</button><button class="del" onclick="delRem('${r.id}')">Remove</button></div></div>`).join('')
+        <div class="row"><span><button class="sec" onclick="quickLog('${encArg(r.name)}')">Log it now</button> ${r.guide ? `<a href="${esc(r.guide)}" target="_blank" rel="noopener noreferrer"><button class="sec">Guide ↗</button></a>` : ''} <button class="sec" onclick="setGuide('${r.id}')">${r.guide ? 'Edit guide' : 'Add guide'}</button></span><button class="del" onclick="delRem('${r.id}')">Remove</button></div></div>`).join('')
         || '<div class="card mu">No reminders yet. Open <b>Service guide</b> to add reminders, or add your own in <b>Log</b>.</div>'}`;
   },
   log(v) {
@@ -468,7 +531,11 @@ const views = {
   car(v) {
     const i = v.info || {};
     const rows = [['Year', i.year], ['Make', i.make], ['Model', i.model], ['Trim', i.trim], ['Engine', i.engine], ['Fuel', i.fuel], ['Drive', i.drive], ['Trans.', i.trans], ['Body', i.body], ['Built in', i.plant]].filter(r => r[1]);
-    return `<div class="card"><h2>${esc(v.name)}</h2>
+    return `<div class="card" style="border-top:4px solid ${carColor(v)}"><h2>${dot(v)}${esc(v.name)}</h2>
+      <div class="row"><span class="mu">Car color</span><span>${CAR_COLORS.map(c => `<button onclick="setCarColor('${c}')" style="background:${c};width:26px;height:26px;border-radius:50%;padding:0;margin-left:4px;${carColor(v) === c ? 'outline:2px solid var(--tx)' : ''}" aria-label="color ${c}"></button>`).join('')}</span></div>
+      <form class="row" onsubmit="setMilesPerYear(event)"><label style="flex:1">Miles driven per year<input name="mpy" type="number" inputmode="numeric" min="0" value="${v.milesPerYear || ''}" placeholder="e.g. 12000"></label><button class="sec">Save</button></form>
+      <div class="mu">Used to project due dates from mileage intervals. Leave blank to use time intervals only.</div>
+      <label>Notes<textarea rows="3" placeholder="Anything to remember about this car…" onchange="setCarNotes(this)">${esc(v.notes || '')}</textarea></label>
       <form onsubmit="decodeVin(event)"><input name="vin" value="${esc(v.vin)}" placeholder="17-character VIN" maxlength="17" autocapitalize="characters" required><button>Load info from VIN</button></form>
       ${rows.length ? `<div class="car" style="margin-top:10px">${rows.map(([k, x]) => `<div><span>${k}</span><br>${esc(x)}</div>`).join('')}</div>` : ''}
       <div style="margin-top:10px"><button class="sec" onclick="renameCar()">Rename</button> <button class="del" onclick="delCar()">Delete car</button></div></div>
