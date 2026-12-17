@@ -209,7 +209,7 @@ function mergeDb(local, remote) {
   const kept = vehicles.filter(v => !(deleted[v.id] > 0 && deleted[v.id] >= (v.ts || 0)));
   const ts = Math.max(local.ts || 0, remote.ts || 0, ...kept.map(v => v.ts || 0), ...Object.values(deleted));
   return { ...local, vehicles: kept, deleted, ts,
-    sel: kept.some(v => v.id === local.sel) ? local.sel : kept[0]?.id || null };
+    sel: local.sel === 'all' || kept.some(v => v.id === local.sel) ? local.sel : kept[0]?.id || null };
 }
 const dataJson = d => JSON.stringify({ vehicles: d.vehicles, deleted: d.deleted || {} });
 async function fetchRemote() {
@@ -290,7 +290,7 @@ function normalizeDb(d) {
   for (const [id, ts] of Object.entries(rawDeleted)) if (/^[A-Za-z0-9_-]+$/.test(id) && +ts > 0) d.deleted[id] = +ts;
   d.vehicles = d.vehicles.filter(v => !(d.deleted[v.id] > 0 && d.deleted[v.id] >= (v.ts || 0)));
   if (!TABS.some(([k]) => k === d.tab)) d.tab = 'home';
-  if (!d.vehicles.some(v => v.id === d.sel)) d.sel = d.vehicles[0]?.id || null;
+  if (d.sel !== 'all' && !d.vehicles.some(v => v.id === d.sel)) d.sel = d.vehicles[0]?.id || null;
   d.ts = +d.ts || 0;
   return d;
 }
@@ -358,15 +358,26 @@ function nextUp() {
   }
   return items.sort((a, b) => (a.d.days ?? 1e9) - (b.d.days ?? 1e9));
 }
-function addCheck(e) {
+function addCheck(e, carId) {
   e.preventDefault();
   const text = new FormData(e.target).get('text').trim();
-  if (!text) return;
-  (veh().checks ||= []).push({ id: uid(), text, done: false });
+  const v = db.vehicles.find(x => x.id === carId) || veh();
+  if (!text || !v) return;
+  (v.checks ||= []).push({ id: uid(), text, done: false });
   save(); render();
 }
-function toggleCheck(id) { const c = veh().checks.find(c => c.id === id); if (c) c.done = !c.done; save(); render(); }
-function delCheck(id) { veh().checks = veh().checks.filter(c => c.id !== id); save(); render(); }
+function toggleCheck(carId, id) { const v = db.vehicles.find(x => x.id === carId); const c = v?.checks.find(c => c.id === id); if (c) c.done = !c.done; save(); render(); }
+function delCheck(carId, id) { const v = db.vehicles.find(x => x.id === carId); if (v) v.checks = v.checks.filter(c => c.id !== id); save(); render(); }
+function checksCard(v) {
+  const checks = v.checks || [];
+  return `<div class="card" style="border-left:4px solid ${carColor(v)}"><div class="row"><h3>Pending checks — ${esc(v.name)}</h3><span class="mu">${checks.filter(c => !c.done).length} open</span></div>
+      ${checks.map(c => `<div class="row"><label style="flex:1"><input type="checkbox" style="width:auto" ${c.done ? 'checked' : ''} onchange="toggleCheck('${v.id}','${c.id}')"> <span style="${c.done ? 'text-decoration:line-through;color:var(--mu)' : ''}">${esc(c.text)}</span></label><button class="del" onclick="delCheck('${v.id}','${c.id}')">✕</button></div>`).join('')}
+      <form class="row" onsubmit="addCheck(event,'${v.id}')"><input name="text" placeholder="Something to check or decide…" required><button class="sec">Add</button></form></div>`;
+}
+function nextUpCards(items) {
+  return items.map(({ v: cv, r, s }) => `<div class="card" style="border-left:4px solid ${carColor(cv)}"><div class="row"><h3>${dot(cv)}${esc(cv.name)} · ${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>${dueLine(cv, r)}<div class="mu">${s.text}</div></div>`).join('');
+}
+function pickCar(id) { db.sel = id; saveLocal(); render(); }
 function setCarColor(c) { veh().color = c; save(); render(); }
 function setMilesPerYear(e) {
   e.preventDefault();
@@ -416,10 +427,15 @@ function setPos(v, t, pos) {
 function toast(m) { alert(m); }
 function render() {
   const sel = $('#veh');
-  sel.innerHTML = db.vehicles.map(v => `<option value="${esc(v.id)}" ${v.id === db.sel ? 'selected' : ''}>${esc(v.name)}</option>`).join('') || '<option>No cars yet</option>';
+  sel.innerHTML = db.vehicles.length
+    ? `<option value="all" ${db.sel === 'all' ? 'selected' : ''}>All Cars</option>` + db.vehicles.map(v => `<option value="${esc(v.id)}" ${v.id === db.sel ? 'selected' : ''}>${esc(v.name)}</option>`).join('')
+    : '<option>No cars yet</option>';
   $('#nav').innerHTML = TABS.map(([k, i, l]) => `<button class="${db.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${i}</b>${l}</button>`).join('');
   const v = veh();
-  $('#main').innerHTML = !v ? `<div class="card"><h2>Welcome</h2><p>Add your first car with <b>+ Car</b>. Enter a VIN to auto-fill its specs.</p></div>${backupCards()}` : views[db.tab](v);
+  $('#main').innerHTML = !db.vehicles.length
+    ? `<div class="card"><h2>Welcome</h2><p>Add your first car with <b>+ Car</b>. Enter a VIN to auto-fill its specs.</p></div>${backupCards()}`
+    : db.sel === 'all' ? views.all()
+    : views[db.tab](v);
 }
 function go(t) { db.tab = t; saveLocal(); render(); window.scrollTo(0, 0); }
 $('#veh').onchange = e => { db.sel = e.target.value; saveLocal(); render(); };
@@ -433,16 +449,19 @@ function addVehicle() {
 }
 
 const views = {
+  all() {
+    if (db.tab !== 'home') return `<div class="card"><h2>Pick a car</h2><p class="mu">This tab shows one car at a time. The Due tab with All Cars selected shows everything together.</p>
+      ${db.vehicles.map(v => `<button class="sec" style="margin:4px 4px 0 0" onclick="pickCar('${v.id}')">${dot(v)}${esc(v.name)}</button>`).join('')}</div>`;
+    const up = nextUp();
+    return `<h2>Next up — all cars</h2>
+      ${up.length ? nextUpCards(up) : '<div class="card mu">No reminders with a due date yet. Add reminders per car in Log or Service guide.</div>'}
+      ${db.vehicles.map(v => checksCard(v)).join('')}`;
+  },
   home(v) {
     const list = v.reminders.map(r => ({ r, s: status(v, r.name, r.mi, r.mo) })).sort((a, b) => a.s.sort - b.s.sort);
     const hasGuide = is2001Miata(v) || is2013Sonic(v) || canConfirm2023Gti(v);
     const guide = hasGuide ? getMilestones(v) : [];
-    const up = nextUp().slice(0, 8);
-    const checks = v.checks || [];
-    return `${up.length ? `<h2>Next up — all cars</h2>${up.map(({ v: cv, r, s }) => `<div class="card" style="border-left:4px solid ${carColor(cv)}"><div class="row"><h3>${dot(cv)}${esc(cv.name)} · ${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>${dueLine(cv, r)}<div class="mu">${s.text}</div></div>`).join('')}` : ''}
-      <div class="card"><div class="row"><h3>Pending checks — ${esc(v.name)}</h3><span class="mu">${checks.filter(c => !c.done).length} open</span></div>
-      ${checks.map(c => `<div class="row"><label style="flex:1"><input type="checkbox" style="width:auto" ${c.done ? 'checked' : ''} onchange="toggleCheck('${c.id}')"> <span style="${c.done ? 'text-decoration:line-through;color:var(--mu)' : ''}">${esc(c.text)}</span></label><button class="del" onclick="delCheck('${c.id}')">✕</button></div>`).join('')}
-      <form class="row" onsubmit="addCheck(event)"><input name="text" placeholder="Something to check or decide…" required><button class="sec">Add</button></form></div>
+    return `${checksCard(v)}
       <div class="card"><div class="row"><div><h3>Odometer</h3><div class="mu">Update before each task</div></div>
       <form class="row" onsubmit="setOdo(event)" style="width:55%"><input name="odo" type="text" inputmode="numeric" pattern="[0-9]+(,[0-9]{3})*" title="Enter mileage as whole numbers" oninput="formatMileage(this)" value="${mileageValue(v.odo)}" required><button>Save</button></form></div></div>
       <h2>Upcoming maintenance</h2>

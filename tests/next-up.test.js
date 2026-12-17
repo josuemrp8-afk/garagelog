@@ -77,6 +77,16 @@ test('normalizeDb sanitizes color, checks, notes, miles/year and guide links', (
 test('pending checks toggle and delete', () => {
   const db = { sel: 'a', tab: 'home', ts: 1, vehicles: [car('a', { checks: [{ id: 'c1', text: 'Measure pinch weld', done: false }] })] };
   const run = app(JSON.stringify(db));
-  assert.equal(run("(toggleCheck('c1'), veh().checks[0].done)"), true);
-  assert.equal(run("(delCheck('c1'), veh().checks.length)"), 0);
+  assert.equal(run("(toggleCheck('a', 'c1'), veh().checks[0].done)"), true);
+  assert.equal(run("(delCheck('a', 'c1'), veh().checks.length)"), 0);
+});
+
+test("'all' selection survives normalize and merge", () => {
+  const run = app();
+  const d = { sel: 'all', tab: 'home', ts: 1, vehicles: [car('a', {}), car('b', {})] };
+  assert.equal(run(`normalizeDb(${JSON.stringify(d)}).sel`), 'all');
+  const remote = { sel: 'b', tab: 'log', ts: 2, vehicles: [car('a', { ts: 2 }), car('b', { ts: 2 })] };
+  assert.equal(run(`mergeDb(${JSON.stringify(d)}, ${JSON.stringify(remote)}).sel`), 'all');
+  const bad = { sel: 'nope', tab: 'home', ts: 1, vehicles: [car('a', {})] };
+  assert.equal(run(`normalizeDb(${JSON.stringify(bad)}).sel`), 'a');
 });
