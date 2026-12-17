@@ -148,7 +148,9 @@ let db = JSON.parse(localStorage.getItem(KEY) || 'null') || { vehicles: [], sel:
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+// Encode a string for safe interpolation into an inline onclick='...' argument.
+const encArg = s => encodeURIComponent(String(s)).replace(/'/g, '%27');
 const fmt = n => Number(n).toLocaleString();
 const mileageValue = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const parseMileage = value => Number(value.replace(/,/g, ''));
@@ -165,7 +167,8 @@ function formatMileage(input) {
   }
   input.setSelectionRange(caret, caret);
 }
-const save = () => { db.ts = Date.now(); localStorage.setItem(KEY, JSON.stringify(db)); scheduleCloud(); };
+const saveLocal = () => localStorage.setItem(KEY, JSON.stringify(db));
+const save = () => { db.ts = Date.now(); saveLocal(); scheduleCloud(); };
 
 // Cloud backup: private GitHub Gist, written by the user's own token (stored only on this device).
 const CK = 'garagelog.cloud';
@@ -175,14 +178,14 @@ let cloudTimer;
 function scheduleCloud() {
   if (!cloud().token) return;
   clearTimeout(cloudTimer);
-  cloudTimer = setTimeout(() => backupNow(true), 4000);
+  cloudTimer = setTimeout(() => { cloudTimer = null; backupNow(true); }, 4000);
 }
 async function gh(path, opt = {}) {
   const r = await fetch('https://api.github.com' + path, { ...opt, headers: { Authorization: 'Bearer ' + cloud().token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' } });
-  if (!r.ok) throw new Error(r.status === 401 ? 'Invalid token' : 'GitHub error ' + r.status);
+  if (!r.ok) { const e = new Error(r.status === 401 ? 'Invalid token' : 'GitHub error ' + r.status); e.status = r.status; throw e; }
   return r.json();
 }
-async function backupNow(quiet) {
+async function backupNow(quiet, retried) {
   const c = cloud(); if (!c.token) return;
   db.ts = db.ts || Date.now();
   const body = { files: { 'garagelog.json': { content: JSON.stringify(db) } } };
@@ -190,30 +193,53 @@ async function backupNow(quiet) {
     if (c.gist) await gh('/gists/' + c.gist, { method: 'PATCH', body: JSON.stringify(body) });
     else c.gist = (await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'GarageLog backup', public: false, ...body }) })).id;
     c.last = new Date().toLocaleString(); c.err = ''; setCloud(c);
-  } catch (e) { c.err = e.message; setCloud(c); if (!quiet) toast(e.message); }
-  if (db.tab === 'car') render();
+  } catch (e) {
+    if (e.status === 404 && c.gist && !retried) { c.gist = ''; setCloud(c); return backupNow(quiet, true); }
+    c.err = e.message; setCloud(c); if (!quiet) toast(e.message);
+  }
+  if (db.tab === 'car' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render();
 }
 function connectCloud(e) {
   e.preventDefault();
   const token = new FormData(e.target).get('token').trim();
-  const c = cloud(); setCloud({ ...c, token });
+  const prev = cloud(); setCloud({ ...prev, token });
   gh('/gists?per_page=100').then(async list => {
     const found = list.find(g => g.description === 'GarageLog backup' && g.files['garagelog.json']);
     const nc = cloud();
     if (found) {
       nc.gist = found.id; setCloud(nc);
-      if (confirm('An existing cloud backup was found. Restore it onto this device? (Cancel keeps this device\'s data and overwrites the backup.)')) return restoreCloud();
+      if (confirm('An existing cloud backup was found. Restore it onto this device? (Cancel keeps this device\'s data and overwrites the backup.)')) return restoreCloud(true);
     }
     await backupNow(); render();
-  }).catch(err => { setCloud({}); toast(err.message); });
+  }).catch(err => { setCloud(prev); toast(err.message); });
 }
-async function restoreCloud() {
+// Validate/normalize an imported or restored database so malformed data can't crash render() or smuggle unsafe ids.
+function normalizeDb(d) {
+  if (!d || !Array.isArray(d.vehicles)) throw new Error('Backup is invalid');
+  const safeId = id => /^[A-Za-z0-9_-]+$/.test(id || '') ? id : uid();
+  const seen = new Set();
+  d.vehicles = d.vehicles.filter(v => v && typeof v === 'object').map(v => {
+    v.id = safeId(v.id); while (seen.has(v.id)) v.id = uid(); seen.add(v.id);
+    v.name = String(v.name || 'Car'); v.vin = String(v.vin || ''); v.odo = +v.odo || 0;
+    if (!v.info || typeof v.info !== 'object') v.info = {};
+    for (const k of ['logs', 'reminders', 'tires']) if (!Array.isArray(v[k])) v[k] = [];
+    for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
+    for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; }
+    for (const t of v.tires) { t.id = safeId(t.id); t.set = String(t.set || ''); if (!Array.isArray(t.hist)) t.hist = []; if (!['Stored', 'Retired', ...POS].includes(t.pos)) t.pos = 'Stored'; }
+    return v;
+  });
+  if (!TABS.some(([k]) => k === d.tab)) d.tab = 'home';
+  if (!d.vehicles.some(v => v.id === d.sel)) d.sel = d.vehicles[0]?.id || null;
+  d.ts = +d.ts || 0;
+  return d;
+}
+async function restoreCloud(skipConfirm) {
+  if (!skipConfirm && !confirm('Restore the cloud backup onto this device? This replaces the data currently on this device.')) return;
   try {
     const g = await gh('/gists/' + cloud().gist);
     const f = g.files['garagelog.json'];
     const d = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content);
-    if (!Array.isArray(d.vehicles)) throw new Error('Backup is invalid');
-    db = d; localStorage.setItem(KEY, JSON.stringify(db)); render(); toast('Restored from cloud.');
+    db = normalizeDb(d); localStorage.setItem(KEY, JSON.stringify(db)); render(); toast('Restored from cloud.');
   } catch (e) { toast(e.message); }
 }
 // Cross-device sync: newest copy (db.ts) wins. Runs on open and whenever the app regains focus.
@@ -223,8 +249,8 @@ async function syncCloud() {
   syncing = true;
   try {
     const g = await gh('/gists/' + c.gist), f = g.files['garagelog.json'];
-    const remote = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content);
-    if (Array.isArray(remote.vehicles) && (remote.ts || 0) > (db.ts || 0)) {
+    const remote = normalizeDb(JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content));
+    if ((remote.ts || 0) > (db.ts || 0)) {
       const { sel, tab } = db;
       db = remote; db.tab = tab || 'home';
       db.sel = remote.vehicles.some(v => v.id === sel) ? sel : remote.vehicles[0]?.id || null;
@@ -240,7 +266,7 @@ window.addEventListener && window.addEventListener('focus', syncCloud);
 
 function disconnectCloud() { if (confirm('Disconnect cloud backup? The backup copy stays in your GitHub account.')) { setCloud({}); render(); } }
 const veh = () => db.vehicles.find(v => v.id === db.sel);
-const addMonths = (d, m) => { const x = new Date(d + 'T12:00:00'); x.setMonth(x.getMonth() + m); return x; };
+const addMonths = (d, m) => { const x = new Date(d + 'T12:00:00'); const day = x.getDate(); x.setDate(1); x.setMonth(x.getMonth() + m); x.setDate(Math.min(day, new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate())); return x; };
 const daysTo = d => Math.round((d - new Date()) / 864e5);
 
 function lastLog(v, name) {
@@ -279,13 +305,13 @@ function setPos(v, t, pos) {
 function toast(m) { alert(m); }
 function render() {
   const sel = $('#veh');
-  sel.innerHTML = db.vehicles.map(v => `<option value="${v.id}" ${v.id === db.sel ? 'selected' : ''}>${esc(v.name)}</option>`).join('') || '<option>No cars yet</option>';
+  sel.innerHTML = db.vehicles.map(v => `<option value="${esc(v.id)}" ${v.id === db.sel ? 'selected' : ''}>${esc(v.name)}</option>`).join('') || '<option>No cars yet</option>';
   $('#nav').innerHTML = TABS.map(([k, i, l]) => `<button class="${db.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${i}</b>${l}</button>`).join('');
   const v = veh();
   $('#main').innerHTML = !v ? `<div class="card"><h2>Welcome</h2><p>Add your first car with <b>+ Car</b>. Enter a VIN to auto-fill its specs.</p></div>${backupCards()}` : views[db.tab](v);
 }
-function go(t) { db.tab = t; save(); render(); window.scrollTo(0, 0); }
-$('#veh').onchange = e => { db.sel = e.target.value; save(); render(); };
+function go(t) { db.tab = t; saveLocal(); render(); window.scrollTo(0, 0); }
+$('#veh').onchange = e => { db.sel = e.target.value; saveLocal(); render(); };
 $('#addveh').onclick = addVehicle;
 
 function addVehicle() {
@@ -306,7 +332,7 @@ const views = {
       ${list.map(({ r, s }) => `<div class="card"><div class="row"><h3>${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>
         <div class="mu">Every ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}</div><div>${s.text}</div>
         ${hasGuide && !guide.some(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly && m.mi === r.mi && m.mo === r.mo) ? '<div class="mu">Review this reminder against the manufacturer schedule in Service guide; it may differ or not be covered.</div>' : ''}
-        <div class="row"><button class="sec" onclick="quickLog('${esc(r.name).replace(/'/g, '')}')">Log it now</button><button class="del" onclick="delRem('${r.id}')">Remove</button></div></div>`).join('')
+        <div class="row"><button class="sec" onclick="quickLog('${encArg(r.name)}')">Log it now</button><button class="del" onclick="delRem('${r.id}')">Remove</button></div></div>`).join('')
         || '<div class="card mu">No reminders yet. Open <b>Service guide</b> to add reminders, or add your own in <b>Log</b>.</div>'}`;
   },
   log(v) {
@@ -342,7 +368,7 @@ const views = {
         <div class="grid">${POS.map(p => `<label class="mu">${POS_NAME[p]}<select name="w_${p}"><option value="on">On the car now</option><option value="st">Stored (was here)</option><option value="">—</option></select></label>`).join('')}</div>
         <button>Add tires</button></form>
         <div class="mu">Replacing a flat? Press <b>Retire tire</b> on the old tire's card, then <b>Copy</b> on any tire of the set. The form fills in; choose the wheel and leave miles at 0 for a new tire.</div></div>
-      ${sets.map(s => `<div class="row"><h2>${esc(s)}</h2>${v.tires.some(t => t.set === s && t.pos === 'Stored') ? `<button onclick="mountSet('${esc(s).replace(/'/g, '')}')">Put this set on the car</button>` : v.tires.some(t => t.set === s && POS.includes(t.pos)) ? `<button class="sec" onclick="storeSet('${esc(s).replace(/'/g, '')}')">Take off & store</button>` : ''}</div>` + v.tires.filter(t => t.set === s).map(t => `<div class="card"><div class="row"><h3>${esc(t.brand || 'Tire')} ${esc(t.size || '')}</h3><b>${fmt(tireMiles(v, t))}${t.unk ? '+' : ''} mi</b></div>
+      ${sets.map(s => `<div class="row"><h2>${esc(s)}</h2>${v.tires.some(t => t.set === s && t.pos === 'Stored') ? `<button onclick="mountSet('${encArg(s)}')">Put this set on the car</button>` : v.tires.some(t => t.set === s && POS.includes(t.pos)) ? `<button class="sec" onclick="storeSet('${encArg(s)}')">Take off & store</button>` : ''}</div>` + v.tires.filter(t => t.set === s).map(t => `<div class="card"><div class="row"><h3>${esc(t.brand || 'Tire')} ${esc(t.size || '')}</h3><b>${fmt(tireMiles(v, t))}${t.unk ? '+' : ''} mi</b></div>
         <div class="mu">${t.dot ? 'DOT ' + esc(t.dot) + ' · ' : ''}${t.unk ? 'Earlier miles unknown (counting from when added)' : 'Started with ' + fmt(t.offset || 0) + ' mi'} · <a href="#" style="color:var(--ac)" onclick="editOffset('${t.id}');return false">edit</a></div>
         <div>${t.pos === 'Retired' ? '⛔ Retired' : POS.includes(t.pos) ? '📍 On car: ' + POS_NAME[t.pos] : '📦 Stored · last on: <b>' + (POS_NAME[lastPosOf(t)] || 'unknown') + '</b>'}</div>
         ${t.pos === 'Stored' && !t.hist.length ? `<select onchange="setLastPos('${t.id}',this.value)"><option value="">Set last wheel position...</option>${POS.map(p => `<option value="${p}" ${t.lastPos === p ? 'selected' : ''}>${POS_NAME[p]}</option>`).join('')}</select>` : ''}
@@ -356,8 +382,9 @@ const views = {
     const items = ML.map(m => {
       const last = lastLog(v, m.name);
       const next = m.mi && last ? last.odo + m.mi : null;
+      const dueDays = !next && m.mo && last ? daysTo(addMonths(last.date, m.mo)) : null;
       const reminder = v.reminders.find(r => r.name.toLowerCase() === m.name.toLowerCase());
-      return { m, last, next, reminder };
+      return { m, last, next, dueDays, reminder };
     }).sort((a, b) => (a.next ?? 1e9) - (b.next ?? 1e9));
     const profile = [i.year, i.make, i.model, i.engine, i.trans, i.drive].filter(Boolean).join(' · ');
     const rc = v.recalls;
@@ -372,7 +399,7 @@ const views = {
       ${gti ? `<div class="card"><h3>Volkswagen maintenance schedule</h3><div class="mu">Canadian 2023 GTI 2.0L, 7-speed 0GC DSG, normal conditions; severe use may require shorter intervals. Metric limits are converted down to whole miles. This is a selection of items, not the complete schedule. <a href="${GTI_2023_SOURCE}" target="_blank" rel="noopener noreferrer">Read Volkswagen’s 2023 maintenance schedule (PDF)</a>.</div><button class="sec" onclick="clearGti()">Remove vehicle confirmation</button></div>` : ''}
       ${v.vin ? `<div class="card"><div class="row"><h3>US NHTSA model/year recalls</h3><button class="sec" onclick="loadRecalls()">Refresh</button></div><div class="mu">This US model/year list does not determine whether your individual vehicle has an open recall. For Canadian vehicles, check with your manufacturer or Transport Canada.</div>${rc == null ? '<div class="mu">Not checked yet.</div>' : rc.length ? rc.map(r => `<div style="margin-top:6px"><b>${esc(r.Component)}</b> <span class="mu">${esc(r.NHTSACampaignNumber)}</span><div class="mu">${esc(r.Summary).slice(0, 220)}…</div></div>`).join('') : '<div class="mu">No US recalls found for this model/year.</div>'}</div>` : ''}
       ${(miata && (!v.miataUSMarket || !v.serviceSchedule)) || (sonic && (!v.sonicMarket || !v.sonicSchedule)) ? '<div class="card">Confirm the applicable market and choose a schedule above to see the intervals. Existing reminders are unchanged; review them after choosing.</div>' : ''}
-      ${items.map(({ m, last, next, reminder }) => `<div class="card"><div class="row"><h3>${esc(m.name)}</h3>${next != null ? `<span class="tag ${next - v.odo < 0 ? 'over' : next - v.odo < 3000 ? 'soon' : 'ok'}">${fmt(next)} mi</span>` : !last ? '<span class="tag none">No history</span>' : ''}</div>
+      ${items.map(({ m, last, next, dueDays, reminder }) => `<div class="card"><div class="row"><h3>${esc(m.name)}</h3>${next != null ? `<span class="tag ${next - v.odo < 0 ? 'over' : next - v.odo < 3000 ? 'soon' : 'ok'}">${fmt(next)} mi</span>` : dueDays != null ? `<span class="tag ${dueDays < 0 ? 'over' : dueDays <= 30 ? 'soon' : 'ok'}">${dueDays < 0 ? -dueDays + ' days overdue' : dueDays + ' days left'}</span>` : !last ? '<span class="tag none">No history</span>' : ''}</div>
         <div class="mu">${m.manualOnly ? 'See schedule details below' : 'Every ' + [m.mi && fmt(m.mi) + ' mi', m.mo && m.mo + ' mo'].filter(Boolean).join(' or ')}${last ? ' · last done at ' + fmt(last.odo) + ' mi' : ' · no record'}</div>
         ${m.note ? `<div>${esc(m.note)}</div>` : ''}
         ${reminder ? `<div class="mu">Reminder active: every ${[reminder.mi && fmt(reminder.mi) + ' mi', reminder.mo && reminder.mo + ' mo'].filter(Boolean).join(' or ')}</div>${!m.manualOnly && (reminder.mi !== m.mi || reminder.mo !== m.mo) ? `<button class="sec" onclick="updateMile(${ML.indexOf(m)})">Update reminder to this interval</button>` : ''}` : m.manualOnly ? '<div class="mu">Set a custom reminder from the Log tab after checking the manual.</div>' : `<button class="sec" onclick="addMile(${ML.indexOf(m)})">Add reminder</button>`}
@@ -406,7 +433,7 @@ function backupCards() {
 }
 
 function setOdo(e) { e.preventDefault(); veh().odo = parseMileage(new FormData(e.target).get('odo')); save(); render(); }
-function quickLog(name) { db.tab = 'log'; save(); render(); document.querySelector('[name=type]').value = name; document.querySelector('[name=notes]').focus(); }
+function quickLog(name) { name = decodeURIComponent(name); db.tab = 'log'; saveLocal(); render(); document.querySelector('[name=type]').value = name; document.querySelector('[name=notes]').focus(); }
 function delRem(id) { const v = veh(); v.reminders = v.reminders.filter(r => r.id !== id); save(); render(); }
 function setServiceSchedule(schedule) {
   if (!is2001Miata(veh()) || !veh().miataUSMarket || !['', 'normal', 'severe', 'puerto-rico'].includes(schedule)) return toast('Invalid service schedule.');
@@ -510,16 +537,17 @@ function setLastPos(id, p) { const t = veh().tires.find(x => x.id === id); t.las
 function retireTire(id) { if (confirm('Retire this tire (flat/worn out/discarded)? Its miles are kept in the history.')) movTire(id, 'Retired'); }
 
 // Swap sets: stores whatever is on the car, then puts each tire of this set back where it was last.
-function mountSet(set) {
+function mountSet(set) { set = decodeURIComponent(set);
   const v = veh(), tires = v.tires.filter(t => t.set === set && t.pos === 'Stored');
-  const plan = tires.map(t => ({ t, p: lastPosOf(t) }));
-  if (plan.some(x => !POS.includes(x.p)) && !confirm('Some tires have no known last position and will stay stored. Continue?')) return;
-  const targets = plan.filter(x => POS.includes(x.p)).map(x => x.p);
-  v.tires.filter(t => targets.includes(t.pos) && t.set !== set).forEach(t => setPos(v, t, 'Stored'));
-  plan.filter(x => POS.includes(x.p)).forEach(x => setPos(v, x.t, x.p));
+  const seenPos = new Set();
+  const plan = tires.map(t => ({ t, p: lastPosOf(t) })).filter(x => POS.includes(x.p) && !seenPos.has(x.p) && seenPos.add(x.p));
+  if (plan.length < tires.length && !confirm('Some tires have no known last position, or two share the same last position, and will stay stored. Continue?')) return;
+  const targets = plan.map(x => x.p);
+  v.tires.filter(t => targets.includes(t.pos) && !plan.some(x => x.t === t)).forEach(t => setPos(v, t, 'Stored'));
+  plan.forEach(x => setPos(v, x.t, x.p));
   save(); render();
 }
-function storeSet(set) { const v = veh(); v.tires.filter(t => t.set === set && POS.includes(t.pos)).forEach(t => setPos(v, t, 'Stored')); save(); render(); }
+function storeSet(set) { set = decodeURIComponent(set); const v = veh(); v.tires.filter(t => t.set === set && POS.includes(t.pos)).forEach(t => setPos(v, t, 'Stored')); save(); render(); }
 function movTire(id, pos) {
   const v = veh(), t = v.tires.find(x => x.id === id);
   const other = POS.includes(pos) && v.tires.find(x => x.pos === pos && x.id !== id);
@@ -589,7 +617,11 @@ function exportData() {
 }
 function importData(e) {
   const f = e.target.files[0]; if (!f) return;
-  f.text().then(t => { const d = JSON.parse(t); if (!Array.isArray(d.vehicles)) throw 0; db = d; save(); render(); }).catch(() => toast('Invalid backup file.'));
+  f.text().then(t => {
+    const d = normalizeDb(JSON.parse(t));
+    if (!confirm('Import this backup? It replaces the data on this device and will be backed up to the cloud.')) return;
+    db = d; save(); render();
+  }).catch(() => toast('Invalid backup file.'));
 }
 
 if (!db.sel && db.vehicles[0]) db.sel = db.vehicles[0].id;
