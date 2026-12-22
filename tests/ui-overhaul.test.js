@@ -52,3 +52,13 @@ test('tires view renders diagram, chips and steppers', () => {
   assert.match(html, /Winter · stored/);
   assert.match(html, /Put this set on the car/);
 });
+
+test('set name presets resolve, custom needs text', () => {
+  const run = app(db([]));
+  assert.equal(run("resolveSetName({ setpick: 'Winter Tires' })"), 'Winter Tires');
+  assert.equal(run("resolveSetName({ setpick: '__custom', setcustom: '  Drag pack ' })"), 'Drag pack');
+  assert.equal(run("resolveSetName({ setpick: '__custom', setcustom: ' ' })"), '');
+  const html = run("views.tires(veh())");
+  assert.match(html, /Summer Tires/);
+  assert.match(html, /Custom name…/);
+});

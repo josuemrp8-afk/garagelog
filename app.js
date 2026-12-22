@@ -1,6 +1,7 @@
 'use strict';
 const KEY = 'garagelog.db';
 const POS = ['FL', 'FR', 'RL', 'RR'];
+const SET_PRESETS = ['Summer Tires', 'Winter Tires', 'All-Season Tires', 'Track Tires', 'Storage Tires'];
 const POS_NAME = { FL: 'Front Left', FR: 'Front Right', RL: 'Rear Left', RR: 'Rear Right', Stored: 'Stored', Retired: 'Retired' };
 const TABS = [['home', '🔔', 'Due'], ['log', '🔧', 'Log'], ['tires', '🛞', 'Tires'], ['miles', '📋', 'Guide'], ['car', '🚗', 'Car']];
 
@@ -536,10 +537,16 @@ const views = {
         <span><button class="sec" onclick="pickTire('${t.id}')">Inspect</button> <button class="del" onclick="delTire('${t.id}')">Delete</button></span></div>`).join('')}</div>` : ''}
       <div class="card"><details id="addwrap"><summary><b id="addtitle">+ Add tires</b></summary>
       <form id="tireform" onsubmit="addTires(event)">
-        <div class="grid"><input name="set" list="sets" placeholder="Set name (Winter, Summer...)" required><input name="brand" placeholder="Brand / model"></div>
-        <datalist id="sets">${sets.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
-        <div class="grid"><input name="size" placeholder="Size 225/45R17"><input name="dot" placeholder="DOT date (e.g. 2423)"></div>
-        <div class="grid"><input name="tread" type="number" inputmode="numeric" min="0" max="20" placeholder="Tread depth /32″ (optional)"><input name="psi" type="number" inputmode="numeric" min="0" max="80" placeholder="Pressure psi (optional)"></div>
+        <label class="mu">Set name<select name="setpick" onchange="setPickChanged(this)">
+          ${SET_PRESETS.map(x => `<option>${x}</option>`).join('')}
+          ${sets.filter(x => !SET_PRESETS.includes(x)).map(x => `<option>${esc(x)}</option>`).join('')}
+          <option value="__custom">Custom name…</option></select></label>
+        <input name="setcustom" placeholder="Type your set name" style="display:none">
+        <div class="grid"><label class="mu">Brand / model<input name="brand" placeholder="e.g. Blizzak WS90"></label>
+        <label class="mu">Size<input name="size" placeholder="225/45R17"></label></div>
+        <div class="grid"><label class="mu">DOT date (optional)<input name="dot" placeholder="e.g. 2423"></label>
+        <label class="mu">Tread depth /32″ (optional)<input name="tread" type="number" inputmode="numeric" min="0" max="20" placeholder="e.g. 10"></label></div>
+        <label class="mu">Pressure psi (optional)<input name="psi" type="number" inputmode="numeric" min="0" max="80" placeholder="e.g. 32"></label>
         <div class="mu" style="margin-top:6px"><b>Miles already on the tires</b></div>
         <input name="offset" type="number" inputmode="numeric" placeholder="Miles before using this app (0 if brand new)">
         <label class="mu"><input type="checkbox" name="unk" style="width:auto" onchange="this.form.offset.disabled=this.checked"> I don't know - just count from today</label>
@@ -728,20 +735,29 @@ function tireDetail(v, t) {
     <details><summary class="mu">Position history</summary>${t.hist.map(h => `<div class="mu">${POS_NAME[h.pos]}: ${fmt(h.start)} → ${h.end == null ? 'now' : fmt(h.end)} mi (${fmt((h.end ?? v.odo) - h.start)} mi)</div>`).join('') || '<div class="mu">Never mounted</div>'}</details></div>`;
 }
 
+function setPickChanged(sel) {
+  const custom = sel.form.setcustom;
+  custom.style.display = sel.value === '__custom' ? '' : 'none';
+  if (sel.value === '__custom') custom.focus();
+}
+function resolveSetName(f) { return (f.setpick === '__custom' ? (f.setcustom || '') : (f.setpick || '')).trim(); }
+
 function addTires(e) {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target)), v = veh();
   const wheels = POS.filter(p => f['w_' + p]);
   if (!wheels.length) return toast('Pick at least one wheel.');
+  const setName = resolveSetName(f);
+  if (!setName) return toast('Type a custom set name, or pick one from the list.');
   if (!f.unk && f.offset && !(+f.offset >= 0)) return toast('Miles already on the tires cannot be negative.');
   const mountTo = wheels.filter(p => f['w_' + p] === 'on');
-  const busy = v.tires.filter(t => mountTo.includes(t.pos) && t.set !== f.set.trim());
+  const busy = v.tires.filter(t => mountTo.includes(t.pos) && t.set !== setName);
   if (busy.length && !confirm(`${busy.length} tire(s) from another set are on those wheels. Move them to Stored?`)) return;
   busy.forEach(t => setPos(v, t, 'Stored'));
   const replaced = v.tires.filter(t => mountTo.includes(t.pos));
   replaced.forEach(t => setPos(v, t, 'Stored'));
   wheels.forEach(p => {
-    const t = { id: uid(), set: f.set.trim(), brand: f.brand, size: f.size, dot: f.dot, tread: f.tread === '' ? null : Math.max(0, Math.min(20, +f.tread || 0)), psi: f.psi === '' ? null : Math.max(0, Math.min(80, +f.psi || 0)), offset: f.unk ? 0 : +f.offset || 0, unk: !!f.unk, pos: 'Stored', lastPos: p, hist: [] };
+    const t = { id: uid(), set: setName, brand: f.brand, size: f.size, dot: f.dot, tread: f.tread === '' ? null : Math.max(0, Math.min(20, +f.tread || 0)), psi: f.psi === '' ? null : Math.max(0, Math.min(80, +f.psi || 0)), offset: f.unk ? 0 : +f.offset || 0, unk: !!f.unk, pos: 'Stored', lastPos: p, hist: [] };
     v.tires.push(t);
     if (f['w_' + p] === 'on') setPos(v, t, p);
   });
@@ -749,7 +765,9 @@ function addTires(e) {
 }
 function copyTire(id) {
   const t = veh().tires.find(x => x.id === id), form = $('#tireform');
-  form.set.value = t.set; form.brand.value = t.brand || ''; form.size.value = t.size || ''; form.dot.value = t.dot || '';
+  if ([...form.setpick.options].some(o => o.value === t.set)) { form.setpick.value = t.set; form.setcustom.style.display = 'none'; }
+  else { form.setpick.value = '__custom'; form.setcustom.value = t.set; form.setcustom.style.display = ''; }
+  form.brand.value = t.brand || ''; form.size.value = t.size || ''; form.dot.value = t.dot || '';
   form.offset.value = 0; form.unk.checked = false; form.offset.disabled = false;
   POS.forEach(p => form['w_' + p].value = '');
   $('#addtitle').textContent = 'Add tire (copied from ' + (t.brand || t.set) + ') - pick the wheel';
