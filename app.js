@@ -513,7 +513,7 @@ const views = {
         <b>${pos} · ${POS_NAME[pos].split(' ')[0]}</b>
         ${t ? `<span class="big">${t.tread == null ? '—' : t.tread + '/32″'}</span>
         <span class="tbar" style="display:block"><i style="width:${t.tread == null ? 0 : Math.min(100, t.tread * 10)}%;background:${col}"></i></span>
-        <span class="mi">${fmt(tireMiles(v, t))}${t.unk ? '+' : ''} mi${t.psi != null ? ' · ' + t.psi + ' psi' : ''}</span>`
+        <span class="mi">${fmt(tireMiles(v, t))}${t.unk ? '+' : ''} mi</span>${t.psi != null ? `<span class="mi">${t.psi} psi</span>` : ''}`
         : '<span class="mi">empty</span>'}</button>`;
     };
     const storedSets = sets.filter(set => v.tires.some(t => t.set === set && t.pos === 'Stored'));
@@ -523,7 +523,7 @@ const views = {
         const st = v.tires.some(t => t.set === set && t.pos === 'Stored');
         return `<button class="chip ${set === mountedSet ? 'on' : ''}" onclick="pickSet('${encArg(set)}')">${esc(set)} · ${on ? 'on car' : st ? 'stored' : 'retired'}</button>`;
       }).join('') || '<span class="mu">No tires yet — add your first set below.</span>'}</div>
-      <div class="card"><div class="row"><h2 style="margin:0">Tires${mountedSet ? ' — ' + esc(mountedSet) + ' set' : ''}</h2>
+      <div class="card"><div class="row"><h2 style="margin:0">${mountedSet ? esc(mountedSet) : 'Tires'}</h2>
       ${mountedSet ? `<button class="sec" onclick="storeSet('${encArg(mountedSet)}')">Take off &amp; store</button>` : ''}</div>
       <div class="stage"><div class="carbody"></div>${POS.map(corner).join('')}</div>
       <div class="mu" style="text-align:center">${swapFrom ? 'Tap another corner to swap with ' + POS_NAME[swapFrom] + ' — or tap it again to cancel.' : 'Tap a corner to inspect · Rotate swaps two corners.'}</div></div>
