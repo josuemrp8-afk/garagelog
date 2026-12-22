@@ -83,3 +83,15 @@ test('no emoji in the UI; nav uses line icons', () => {
   assert.match(run("icon('wheel')"), /<svg/);
   assert.deepEqual(run("TABS.map(t => t[1])"), ['due', 'wrench', 'wheel', 'book', 'car']);
 });
+
+test('app icon matches the dark gradient theme', () => {
+  for (const f of ['icon.svg', 'icon-maskable.svg']) {
+    const svg = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert.match(svg, /#0d0f12/);
+    assert.match(svg, /#22d3ee/);
+    assert.match(svg, /#ec4899/);
+    assert.doesNotMatch(svg, /f59e0b|111827/);
+  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.theme_color, '#0d0f12');
+});
