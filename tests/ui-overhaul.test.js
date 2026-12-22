@@ -62,3 +62,15 @@ test('set name presets resolve, custom needs text', () => {
   assert.match(html, /Summer Tires/);
   assert.match(html, /Custom name…/);
 });
+
+test('applyTireEdit updates whole set or single tire', () => {
+  const run = app(db([tire('t1', 'FL'), tire('t2', 'FR'), tire('t3', 'Stored', { set: 'Winter', hist: [] })]));
+  const whole = run("(() => { const v = veh(); applyTireEdit(v, v.tires[0], { setpick: 'Winter Tires', brand: 'Blizzak WS90', size: '205/55R16', dot: '2423', offset: '1685', wholeset: true }); return v.tires.map(t => [t.set, t.brand, t.size, t.dot, t.offset]); })()");
+  assert.deepEqual(whole, [
+    ['Winter Tires', 'Blizzak WS90', '205/55R16', '2423', 1685],
+    ['Winter Tires', 'Blizzak WS90', '205/55R16', '2423', 0],
+    ['Winter', 'ECS', '205/50R15', '', 0]]);
+  const single = run("(() => { const v = veh(); applyTireEdit(v, v.tires[0], { setpick: '__custom', setcustom: 'Drag pack', brand: 'X', size: 'Y', dot: '', offset: '', unk: true }); return [v.tires[0].set, v.tires[1].set, v.tires[0].unk, v.tires[0].offset]; })()");
+  assert.deepEqual(single, ['Drag pack', 'Winter Tires', true, 0]);
+  assert.equal(run("applyTireEdit(veh(), veh().tires[0], { setpick: '__custom', setcustom: ' ' })"), false);
+});
