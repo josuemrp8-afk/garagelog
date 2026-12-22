@@ -690,7 +690,7 @@ function addLog(e) {
 function delLog(id) { if (confirm('Delete this record?')) { const v = veh(); v.logs = v.logs.filter(l => l.id !== id); save(); render(); } }
 
 
-let selTireId = null, selPos = null, swapFrom = null;
+let selTireId = null, selPos = null, swapFrom = null, editingTireId = null;
 function pickTire(id) { const t = veh().tires.find(x => x.id === id); selTireId = id; selPos = t && POS.includes(t.pos) ? t.pos : null; swapFrom = null; render(); }
 function pickSet(set) { set = decodeURIComponent(set); const t = veh().tires.find(x => x.set === set && POS.includes(x.pos)) || veh().tires.find(x => x.set === set); if (t) pickTire(t.id); }
 function tapCorner(pos) {
@@ -726,8 +726,10 @@ function tireDetail(v, t) {
     ${stepper('tread', 'Tread depth', '/32″')}
     ${stepper('psi', 'Pressure', ' psi')}
     ${t.pos === 'Stored' && !t.hist.length ? `<select onchange="setLastPos('${t.id}',this.value)"><option value="">Set last wheel position...</option>${POS.map(pos => `<option value="${pos}" ${t.lastPos === pos ? 'selected' : ''}>${POS_NAME[pos]}</option>`).join('')}</select>` : ''}
+    ${editingTireId === t.id ? editTireForm(v, t) : ''}
     <div class="row" style="margin-top:10px;flex-wrap:wrap"><span>
       ${POS.includes(t.pos) ? `<button onclick="startSwap()">${swapFrom ? 'Cancel swap' : 'Rotate / swap'}</button> ` : ''}
+      <button class="sec" onclick="toggleEditTire('${t.id}')">${editingTireId === t.id ? 'Close edit' : '✏️ Edit'}</button>
       <button class="sec" onclick="copyTire('${t.id}')">Copy</button>
       ${t.pos !== 'Retired' ? ` <button class="sec" onclick="retireTire('${t.id}')">Retire</button>` : ''}</span>
       <button class="del" onclick="delTire('${t.id}')">Delete</button></div>
@@ -741,6 +743,41 @@ function setPickChanged(sel) {
   if (sel.value === '__custom') custom.focus();
 }
 function resolveSetName(f) { return (f.setpick === '__custom' ? (f.setcustom || '') : (f.setpick || '')).trim(); }
+
+
+function toggleEditTire(id) { editingTireId = editingTireId === id ? null : id; render(); }
+function editTireForm(v, t) {
+  const sets = [...new Set(v.tires.map(x => x.set))];
+  const known = SET_PRESETS.includes(t.set) || sets.includes(t.set);
+  return `<form onsubmit="saveTireEdit(event,'${t.id}')" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+    <label class="mu">Set name<select name="setpick" onchange="setPickChanged(this)">
+      ${SET_PRESETS.map(x => `<option ${x === t.set ? 'selected' : ''}>${x}</option>`).join('')}
+      ${sets.filter(x => !SET_PRESETS.includes(x)).map(x => `<option ${x === t.set ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+      <option value="__custom" ${known ? '' : 'selected'}>Custom name…</option></select></label>
+    <input name="setcustom" placeholder="Type your set name" value="${known ? '' : esc(t.set)}" style="display:${known ? 'none' : ''}">
+    <div class="grid"><label class="mu">Brand / model<input name="brand" value="${esc(t.brand || '')}" placeholder="e.g. Blizzak WS90"></label>
+    <label class="mu">Size<input name="size" value="${esc(t.size || '')}" placeholder="225/45R17"></label></div>
+    <div class="grid"><label class="mu">DOT date<input name="dot" value="${esc(t.dot || '')}" placeholder="e.g. 2423"></label>
+    <label class="mu">Miles before app<input name="offset" type="number" inputmode="numeric" min="0" value="${t.unk ? '' : t.offset || 0}" ${t.unk ? 'disabled' : ''}></label></div>
+    <label class="mu"><input type="checkbox" name="unk" style="width:auto" ${t.unk ? 'checked' : ''} onchange="this.form.offset.disabled=this.checked"> Earlier miles unknown</label><br>
+    <label class="mu"><input type="checkbox" name="wholeset" style="width:auto" checked> Apply set name, brand, size &amp; DOT to the whole set</label>
+    <div style="margin-top:8px"><button>Save changes</button> <button type="button" class="sec" onclick="toggleEditTire('${t.id}')">Cancel</button></div></form>`;
+}
+function applyTireEdit(v, t, f) {
+  const setName = resolveSetName(f);
+  if (!setName) return false;
+  const targets = f.wholeset ? v.tires.filter(x => x.set === t.set) : [t];
+  for (const x of targets) { x.set = setName; x.brand = f.brand || ''; x.size = f.size || ''; x.dot = f.dot || ''; }
+  t.unk = !!f.unk; t.offset = t.unk ? 0 : Math.max(0, +f.offset || 0);
+  return true;
+}
+function saveTireEdit(e, id) {
+  e.preventDefault();
+  const v = veh(), t = v.tires.find(x => x.id === id);
+  const f = Object.fromEntries(new FormData(e.target));
+  if (!applyTireEdit(v, t, f)) return toast('Type a custom set name, or pick one from the list.');
+  editingTireId = null; save(); render();
+}
 
 function addTires(e) {
   e.preventDefault();
