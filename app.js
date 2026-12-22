@@ -3,7 +3,17 @@ const KEY = 'garagelog.db';
 const POS = ['FL', 'FR', 'RL', 'RR'];
 const SET_PRESETS = ['Summer Tires', 'Winter Tires', 'All-Season Tires', 'Track Tires', 'Storage Tires'];
 const POS_NAME = { FL: 'Front Left', FR: 'Front Right', RL: 'Rear Left', RR: 'Rear Right', Stored: 'Stored', Retired: 'Retired' };
-const TABS = [['home', '🔔', 'Due'], ['log', '🔧', 'Log'], ['tires', '🛞', 'Tires'], ['miles', '📋', 'Guide'], ['car', '🚗', 'Car']];
+const TABS = [['home', 'due', 'Due'], ['log', 'wrench', 'Log'], ['tires', 'wheel', 'Tires'], ['miles', 'book', 'Guide'], ['car', 'car', 'Car']];
+// Inline line icons (Lucide-style, stroke only) — no emoji anywhere in the UI.
+const ICONS = {
+  due: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="16.5" cy="16.5" r="3.5" fill="var(--bg)"/><path d="M16.5 14.5v2l1.5 1"/>',
+  wrench: '<path d="M14.7 6.3a4.6 4.6 0 0 0-6.1 6.1L3 18l3 3 5.6-5.6a4.6 4.6 0 0 0 6.1-6.1L14 13l-3-3 3.7-3.7z"/>',
+  wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6M5.6 5.6l4.2 4.2M14.2 14.2l4.2 4.2M18.4 5.6l-4.2 4.2M9.8 14.2l-4.2 4.2"/>',
+  book: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
+  car: '<path d="M4 16l1.6-6A2 2 0 0 1 7.5 8.5h9a2 2 0 0 1 1.9 1.5L20 16"/><path d="M3 16h18v4h-2.5M3 20h2.5"/><circle cx="7.5" cy="18" r="1.8"/><circle cx="16.5" cy="18" r="1.8"/><path d="M9.3 18h5.4"/>',
+  pencil: '<path d="M17 3.5a2.8 2.8 0 1 1 4 4L8 20.5l-5 1 1-5z"/>'
+};
+const icon = (name, size = 22) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
 // Generic, widely-used intervals. Always confirm against the owner's manual for the specific car.
 const MILESTONES = [
@@ -440,7 +450,7 @@ function render() {
   sel.innerHTML = db.vehicles.length
     ? `<option value="all" ${db.sel === 'all' ? 'selected' : ''}>All Cars</option>` + db.vehicles.map(v => `<option value="${esc(v.id)}" ${v.id === db.sel ? 'selected' : ''}>${esc(v.name)}</option>`).join('')
     : '<option>No cars yet</option>';
-  $('#nav').innerHTML = TABS.map(([k, i, l]) => `<button class="${db.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${i}</b>${l}</button>`).join('');
+  $('#nav').innerHTML = TABS.map(([k, i, l]) => `<button class="${db.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${icon(i)}</b>${l}</button>`).join('');
   const v = veh();
   $('#main').innerHTML = !db.vehicles.length
     ? `<div class="card"><h2>Welcome</h2><p>Add your first car with <b>+ Car</b>. Enter a VIN to auto-fill its specs.</p></div>${backupCards()}`
@@ -729,7 +739,7 @@ function tireDetail(v, t) {
     ${editingTireId === t.id ? editTireForm(v, t) : ''}
     <div class="row" style="margin-top:10px;flex-wrap:wrap"><span>
       ${POS.includes(t.pos) ? `<button onclick="startSwap()">${swapFrom ? 'Cancel swap' : 'Rotate / swap'}</button> ` : ''}
-      <button class="sec" onclick="toggleEditTire('${t.id}')">${editingTireId === t.id ? 'Close edit' : '✏️ Edit'}</button>
+      <button class="sec" onclick="toggleEditTire('${t.id}')">${editingTireId === t.id ? 'Close edit' : icon('pencil', 15) + ' Edit'}</button>
       <button class="sec" onclick="copyTire('${t.id}')">Copy</button>
       ${t.pos !== 'Retired' ? ` <button class="sec" onclick="retireTire('${t.id}')">Retire</button>` : ''}</span>
       <button class="del" onclick="delTire('${t.id}')">Delete</button></div>

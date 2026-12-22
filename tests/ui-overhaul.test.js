@@ -74,3 +74,12 @@ test('applyTireEdit updates whole set or single tire', () => {
   assert.deepEqual(single, ['Drag pack', 'Winter Tires', true, 0]);
   assert.equal(run("applyTireEdit(veh(), veh().tires[0], { setpick: '__custom', setcustom: ' ' })"), false);
 });
+
+test('no emoji in the UI; nav uses line icons', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8')
+    + fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.doesNotMatch(src, /[\u{1F000}-\u{1FAFF}\u{2600}-\u{26FF}\u{270F}\u{FE0F}]/u);
+  const run = app(db([]));
+  assert.match(run("icon('wheel')"), /<svg/);
+  assert.deepEqual(run("TABS.map(t => t[1])"), ['due', 'wrench', 'wheel', 'book', 'car']);
+});
