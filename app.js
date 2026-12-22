@@ -2,7 +2,7 @@
 const KEY = 'garagelog.db';
 const POS = ['FL', 'FR', 'RL', 'RR'];
 const POS_NAME = { FL: 'Front Left', FR: 'Front Right', RL: 'Rear Left', RR: 'Rear Right', Stored: 'Stored', Retired: 'Retired' };
-const TABS = [['home', '🔔', 'Due'], ['log', '🔧', 'Log'], ['tires', '🛞', 'Tires'], ['miles', '📋', 'Service guide'], ['car', '🚗', 'Car']];
+const TABS = [['home', '🔔', 'Due'], ['log', '🔧', 'Log'], ['tires', '🛞', 'Tires'], ['miles', '📋', 'Guide'], ['car', '🚗', 'Car']];
 
 // Generic, widely-used intervals. Always confirm against the owner's manual for the specific car.
 const MILESTONES = [
@@ -282,7 +282,7 @@ function normalizeDb(d) {
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
     for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; r.guide = /^https?:\/\//i.test(r.guide || '') ? String(r.guide) : ''; }
     v.checks = v.checks.filter(c => c && typeof c === 'object').map(c => ({ id: safeId(c.id), text: String(c.text || ''), done: !!c.done })).filter(c => c.text);
-    for (const t of v.tires) { t.id = safeId(t.id); t.set = String(t.set || ''); if (!Array.isArray(t.hist)) t.hist = []; if (!['Stored', 'Retired', ...POS].includes(t.pos)) t.pos = 'Stored'; }
+    for (const t of v.tires) { t.id = safeId(t.id); t.set = String(t.set || ''); if (!Array.isArray(t.hist)) t.hist = []; if (!['Stored', 'Retired', ...POS].includes(t.pos)) t.pos = 'Stored'; t.tread = t.tread == null ? null : Math.max(0, Math.min(20, +t.tread || 0)); t.psi = t.psi == null ? null : Math.max(0, Math.min(80, +t.psi || 0)); }
     return v;
   });
   const rawDeleted = (d.deleted && typeof d.deleted === 'object' && !Array.isArray(d.deleted)) ? d.deleted : {};
@@ -478,7 +478,8 @@ const views = {
       ${list.map(({ r, s }) => reminderCard(v, r, s,
         hasGuide && !guide.some(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly && m.mi === r.mi && m.mo === r.mo)
           ? '<div class="mu">Review this reminder against the manufacturer schedule in Service guide; it may differ or not be covered.</div>' : '')).join('')
-        || '<div class="card mu">No reminders yet. Open <b>Service guide</b> to add reminders, or add your own in <b>Log</b>.</div>'}`;
+        || '<div class="card mu">No reminders yet. Open <b>Guide</b> to add reminders, or add your own in <b>Log</b>.</div>'}
+      <button class="bigbtn" onclick="go('log')">Log service</button>`;
   },
   log(v) {
     const logs = [...v.logs].sort((a, b) => b.odo - a.odo || b.date.localeCompare(a.date));
@@ -498,28 +499,55 @@ const views = {
   },
   tires(v) {
     const sets = [...new Set(v.tires.map(t => t.set))];
-    const mounted = POS.map(p => ({ p, t: v.tires.find(t => t.pos === p) }));
-    const optsOf = t => ['Stored', ...POS, 'Retired'].map(p => `<option value="${p}" ${t.pos === p ? 'selected' : ''}>${POS_NAME[p]}</option>`).join('');
-    return `<h2>On the car now</h2><div class="card"><div class="grid">${mounted.map(({ p, t }) =>
-      `<div><span class="mu">${POS_NAME[p]}</span><br>${t ? `<b>${esc(t.set)}</b><br>${t.brand ? esc(t.brand) : '<span class="mu">Brand not entered</span>'}${t.size ? `<br><span class="mu">${esc(t.size)}</span>` : ''}<br>${fmt(tireMiles(v, t))}${t.unk ? '+' : ''} mi` : '—'}</div>`).join('')}</div></div>
-      <div class="card"><h3 id="addtitle">Add tires</h3><form id="tireform" onsubmit="addTires(event)">
+    const mountedSet = v.tires.find(t => POS.includes(t.pos))?.set;
+    if (!selTireId || !v.tires.some(t => t.id === selTireId)) {
+      const first = v.tires.find(t => POS.includes(t.pos)) || v.tires[0];
+      selTireId = first?.id || null; selPos = first && POS.includes(first.pos) ? first.pos : null;
+    }
+    const sel = v.tires.find(t => t.id === selTireId);
+    const corner = pos => {
+      const t = v.tires.find(x => x.pos === pos);
+      const col = t?.tread == null ? '#4b5563' : t.tread >= 6 ? 'var(--ok)' : t.tread >= 4 ? 'var(--warn)' : 'var(--bad)';
+      return `<button class="corner c${pos} ${selPos === pos ? 'sel' : ''}" onclick="tapCorner('${pos}')">
+        <b>${pos} · ${POS_NAME[pos].split(' ')[0]}</b>
+        ${t ? `<span class="big">${t.tread == null ? '—' : t.tread + '/32″'}</span>
+        <span class="tbar" style="display:block"><i style="width:${t.tread == null ? 0 : Math.min(100, t.tread * 10)}%;background:${col}"></i></span>
+        <span class="mi">${fmt(tireMiles(v, t))}${t.unk ? '+' : ''} mi${t.psi != null ? ' · ' + t.psi + ' psi' : ''}</span>`
+        : '<span class="mi">empty</span>'}</button>`;
+    };
+    const storedSets = sets.filter(set => v.tires.some(t => t.set === set && t.pos === 'Stored'));
+    const retired = v.tires.filter(t => t.pos === 'Retired');
+    return `<div class="chips">${sets.map(set => {
+        const on = v.tires.some(t => t.set === set && POS.includes(t.pos));
+        const st = v.tires.some(t => t.set === set && t.pos === 'Stored');
+        return `<button class="chip ${set === mountedSet ? 'on' : ''}" onclick="pickSet('${encArg(set)}')">${esc(set)} · ${on ? 'on car' : st ? 'stored' : 'retired'}</button>`;
+      }).join('') || '<span class="mu">No tires yet — add your first set below.</span>'}</div>
+      <div class="card"><div class="row"><h2 style="margin:0">Tires${mountedSet ? ' — ' + esc(mountedSet) + ' set' : ''}</h2>
+      ${mountedSet ? `<button class="sec" onclick="storeSet('${encArg(mountedSet)}')">Take off &amp; store</button>` : ''}</div>
+      <div class="stage"><div class="carbody"></div>${POS.map(corner).join('')}</div>
+      <div class="mu" style="text-align:center">${swapFrom ? 'Tap another corner to swap with ' + POS_NAME[swapFrom] + ' — or tap it again to cancel.' : 'Tap a corner to inspect · Rotate swaps two corners.'}</div></div>
+      ${sel ? tireDetail(v, sel) : ''}
+      ${storedSets.map(set => `<div class="card"><div class="row"><h3>${esc(set)} — stored</h3>
+        <button onclick="mountSet('${encArg(set)}')">Put this set on the car</button></div>
+        <div class="minis">${v.tires.filter(t => t.set === set && t.pos === 'Stored').map(t =>
+          `<button class="mini ${t.id === selTireId ? 'sel' : ''}" onclick="pickTire('${t.id}')"><span class="ring" style="display:block"></span>${POS_NAME[lastPosOf(t)] || '—'}<br><span class="mu">${t.tread == null ? 'tread —' : t.tread + '/32″'} · ${fmt(tireMiles(v, t))} mi</span></button>`).join('')}</div></div>`).join('')}
+      ${retired.length ? `<div class="card"><h3>Retired</h3>${retired.map(t =>
+        `<div class="row"><span class="mu">${esc(t.set)} · ${esc(t.brand || 'Tire')} ${esc(t.size || '')} · ${fmt(tireMiles(v, t))} mi</span>
+        <span><button class="sec" onclick="pickTire('${t.id}')">Inspect</button> <button class="del" onclick="delTire('${t.id}')">Delete</button></span></div>`).join('')}</div>` : ''}
+      <div class="card"><details id="addwrap"><summary><b id="addtitle">+ Add tires</b></summary>
+      <form id="tireform" onsubmit="addTires(event)">
         <div class="grid"><input name="set" list="sets" placeholder="Set name (Winter, Summer...)" required><input name="brand" placeholder="Brand / model"></div>
-        <datalist id="sets">${sets.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+        <datalist id="sets">${sets.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
         <div class="grid"><input name="size" placeholder="Size 225/45R17"><input name="dot" placeholder="DOT date (e.g. 2423)"></div>
+        <div class="grid"><input name="tread" type="number" inputmode="numeric" min="0" max="20" placeholder="Tread depth /32″ (optional)"><input name="psi" type="number" inputmode="numeric" min="0" max="80" placeholder="Pressure psi (optional)"></div>
         <div class="mu" style="margin-top:6px"><b>Miles already on the tires</b></div>
         <input name="offset" type="number" inputmode="numeric" placeholder="Miles before using this app (0 if brand new)">
         <label class="mu"><input type="checkbox" name="unk" style="width:auto" onchange="this.form.offset.disabled=this.checked"> I don't know - just count from today</label>
         <div class="mu" style="margin-top:8px"><b>Which wheels?</b> Enter the set once - pick a status for each wheel. Leave "—" for tires you don't have (add a single replacement by choosing just one wheel).</div>
-        <div class="grid">${POS.map(p => `<label class="mu">${POS_NAME[p]}<select name="w_${p}"><option value="on">On the car now</option><option value="st">Stored (was here)</option><option value="">—</option></select></label>`).join('')}</div>
+        <div class="grid">${POS.map(pos => `<label class="mu">${POS_NAME[pos]}<select name="w_${pos}"><option value="on">On the car now</option><option value="st">Stored (was here)</option><option value="">—</option></select></label>`).join('')}</div>
         <button>Add tires</button></form>
-        <div class="mu">Replacing a flat? Press <b>Retire tire</b> on the old tire's card, then <b>Copy</b> on any tire of the set. The form fills in; choose the wheel and leave miles at 0 for a new tire.</div></div>
-      ${sets.map(s => `<div class="row"><h2>${esc(s)}</h2>${v.tires.some(t => t.set === s && t.pos === 'Stored') ? `<button onclick="mountSet('${encArg(s)}')">Put this set on the car</button>` : v.tires.some(t => t.set === s && POS.includes(t.pos)) ? `<button class="sec" onclick="storeSet('${encArg(s)}')">Take off & store</button>` : ''}</div>` + v.tires.filter(t => t.set === s).map(t => `<div class="card"><div class="row"><h3>${esc(t.brand || 'Tire')} ${esc(t.size || '')}</h3><b>${fmt(tireMiles(v, t))}${t.unk ? '+' : ''} mi</b></div>
-        <div class="mu">${t.dot ? 'DOT ' + esc(t.dot) + ' · ' : ''}${t.unk ? 'Earlier miles unknown (counting from when added)' : 'Started with ' + fmt(t.offset || 0) + ' mi'} · <a href="#" style="color:var(--ac)" onclick="editOffset('${t.id}');return false">edit</a></div>
-        <div>${t.pos === 'Retired' ? '⛔ Retired' : POS.includes(t.pos) ? '📍 On car: ' + POS_NAME[t.pos] : '📦 Stored · last on: <b>' + (POS_NAME[lastPosOf(t)] || 'unknown') + '</b>'}</div>
-        ${t.pos === 'Stored' && !t.hist.length ? `<select onchange="setLastPos('${t.id}',this.value)"><option value="">Set last wheel position...</option>${POS.map(p => `<option value="${p}" ${t.lastPos === p ? 'selected' : ''}>${POS_NAME[p]}</option>`).join('')}</select>` : ''}
-        <select onchange="movTire('${t.id}',this.value)">${optsOf(t)}</select>
-        <details><summary class="mu">Position history</summary>${t.hist.map(h => `<div class="mu">${POS_NAME[h.pos]}: ${fmt(h.start)} → ${h.end == null ? 'now' : fmt(h.end)} mi (${fmt((h.end ?? v.odo) - h.start)} mi)</div>`).join('') || '<div class="mu">Never mounted</div>'}</details>
-        ${t.pos !== 'Retired' ? `<button class="sec" onclick="retireTire('${t.id}')">Retire tire</button> ` : ''}<button class="sec" onclick="copyTire('${t.id}')">Copy</button> <button class="del" onclick="delTire('${t.id}')">Delete</button></div>`).join('')).join('')}`;
+        <div class="mu">Replacing a flat? Retire the old tire, then <b>Copy</b> any tire of the set — the form fills in; choose the wheel and leave miles at 0 for a new tire.</div>
+      </details></div>`;
   },
   miles(v) {
     const ML = getMilestones(v);
@@ -654,6 +682,52 @@ function addLog(e) {
 }
 function delLog(id) { if (confirm('Delete this record?')) { const v = veh(); v.logs = v.logs.filter(l => l.id !== id); save(); render(); } }
 
+
+let selTireId = null, selPos = null, swapFrom = null;
+function pickTire(id) { const t = veh().tires.find(x => x.id === id); selTireId = id; selPos = t && POS.includes(t.pos) ? t.pos : null; swapFrom = null; render(); }
+function pickSet(set) { set = decodeURIComponent(set); const t = veh().tires.find(x => x.set === set && POS.includes(x.pos)) || veh().tires.find(x => x.set === set); if (t) pickTire(t.id); }
+function tapCorner(pos) {
+  const v = veh(), t = v.tires.find(x => x.pos === pos);
+  if (swapFrom && swapFrom !== pos) { swapCorners(v, swapFrom, pos); swapFrom = null; selPos = pos; selTireId = v.tires.find(x => x.pos === pos)?.id || null; save(); render(); return; }
+  swapFrom = null; selPos = pos; selTireId = t?.id || null; render();
+}
+function startSwap() { if (selPos) { swapFrom = swapFrom === selPos ? null : selPos; render(); } }
+function swapCorners(v, pa, pb) {
+  const a = v.tires.find(x => x.pos === pa), b = v.tires.find(x => x.pos === pb);
+  if (!a && !b) return;
+  if (a && b) {
+    for (const [t, pos] of [[a, pb], [b, pa]]) {
+      const open = t.hist.find(h => h.end == null); if (open) open.end = v.odo;
+      t.pos = pos; t.hist.push({ pos, start: v.odo, end: null, date: today() });
+    }
+  } else setPos(v, a || b, a ? pb : pa);
+}
+function adjTire(id, field, delta) {
+  const t = veh().tires.find(x => x.id === id); if (!t) return;
+  const max = field === 'tread' ? 20 : 80;
+  t[field] = Math.max(0, Math.min(max, (t[field] ?? (field === 'tread' ? 10 : 32)) + delta));
+  save(); render();
+}
+function tireDetail(v, t) {
+  const optsOf = ['Stored', ...POS, 'Retired'].map(pos => `<option value="${pos}" ${t.pos === pos ? 'selected' : ''}>${POS_NAME[pos]}</option>`).join('');
+  const stepper = (field, label, unit) => `<div class="row" style="margin-top:8px"><span class="mu">${label}</span>
+    <span class="step"><button onclick="adjTire('${t.id}','${field}',-1)" aria-label="decrease ${label}">−</button>
+    <b style="min-width:64px;text-align:center">${t[field] == null ? '—' : t[field] + unit}</b>
+    <button onclick="adjTire('${t.id}','${field}',1)" aria-label="increase ${label}">+</button></span></div>`;
+  return `<div class="card"><div class="row"><h3>${POS.includes(t.pos) ? POS_NAME[t.pos] + ' — ' : t.pos === 'Stored' ? 'Stored — ' : 'Retired — '}${esc(t.brand || 'Tire')} ${esc(t.size || '')}</h3><b>${fmt(tireMiles(v, t))}${t.unk ? '+' : ''} mi</b></div>
+    <div class="mu">${esc(t.set)} set${t.dot ? ' · DOT ' + esc(t.dot) : ''} · ${t.unk ? 'earlier miles unknown (counting from when added)' : 'started with ' + fmt(t.offset || 0) + ' mi'} · <a href="#" style="color:var(--ac)" onclick="editOffset('${t.id}');return false">edit miles</a></div>
+    ${stepper('tread', 'Tread depth', '/32″')}
+    ${stepper('psi', 'Pressure', ' psi')}
+    ${t.pos === 'Stored' && !t.hist.length ? `<select onchange="setLastPos('${t.id}',this.value)"><option value="">Set last wheel position...</option>${POS.map(pos => `<option value="${pos}" ${t.lastPos === pos ? 'selected' : ''}>${POS_NAME[pos]}</option>`).join('')}</select>` : ''}
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><span>
+      ${POS.includes(t.pos) ? `<button onclick="startSwap()">${swapFrom ? 'Cancel swap' : 'Rotate / swap'}</button> ` : ''}
+      <button class="sec" onclick="copyTire('${t.id}')">Copy</button>
+      ${t.pos !== 'Retired' ? ` <button class="sec" onclick="retireTire('${t.id}')">Retire</button>` : ''}</span>
+      <button class="del" onclick="delTire('${t.id}')">Delete</button></div>
+    <label class="mu">Move to<select onchange="movTire('${t.id}',this.value)">${optsOf}</select></label>
+    <details><summary class="mu">Position history</summary>${t.hist.map(h => `<div class="mu">${POS_NAME[h.pos]}: ${fmt(h.start)} → ${h.end == null ? 'now' : fmt(h.end)} mi (${fmt((h.end ?? v.odo) - h.start)} mi)</div>`).join('') || '<div class="mu">Never mounted</div>'}</details></div>`;
+}
+
 function addTires(e) {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target)), v = veh();
@@ -667,7 +741,7 @@ function addTires(e) {
   const replaced = v.tires.filter(t => mountTo.includes(t.pos));
   replaced.forEach(t => setPos(v, t, 'Stored'));
   wheels.forEach(p => {
-    const t = { id: uid(), set: f.set.trim(), brand: f.brand, size: f.size, dot: f.dot, offset: f.unk ? 0 : +f.offset || 0, unk: !!f.unk, pos: 'Stored', lastPos: p, hist: [] };
+    const t = { id: uid(), set: f.set.trim(), brand: f.brand, size: f.size, dot: f.dot, tread: f.tread === '' ? null : Math.max(0, Math.min(20, +f.tread || 0)), psi: f.psi === '' ? null : Math.max(0, Math.min(80, +f.psi || 0)), offset: f.unk ? 0 : +f.offset || 0, unk: !!f.unk, pos: 'Stored', lastPos: p, hist: [] };
     v.tires.push(t);
     if (f['w_' + p] === 'on') setPos(v, t, p);
   });
@@ -679,7 +753,7 @@ function copyTire(id) {
   form.offset.value = 0; form.unk.checked = false; form.offset.disabled = false;
   POS.forEach(p => form['w_' + p].value = '');
   $('#addtitle').textContent = 'Add tire (copied from ' + (t.brand || t.set) + ') - pick the wheel';
-  window.scrollTo(0, 0);
+  $('#addwrap').open = true; $('#addwrap').scrollIntoView({ behavior: 'smooth' });
 }
 function editOffset(id) {
   const t = veh().tires.find(x => x.id === id);
