@@ -90,3 +90,19 @@ test("'all' selection survives normalize and merge", () => {
   const bad = { sel: 'nope', tab: 'home', ts: 1, vehicles: [car('a', {})] };
   assert.equal(run(`normalizeDb(${JSON.stringify(bad)}).sel`), 'a');
 });
+
+test('reminderCard carries car-aware actions for All Cars use', () => {
+  const db = { sel: 'all', tab: 'home', ts: 1, vehicles: [
+    car('a', { logs: [{ id: 'l1', type: 'Oil', date: '2026-12-01', odo: 49000 }],
+      reminders: [{ id: 'r1', name: 'Oil', mi: 5000, mo: 6, guide: '' }] }),
+    car('b', { logs: [{ id: 'l2', type: 'Brakes', date: '2026-01-01', odo: 80000 }], reminders: [{ id: 'r2', name: 'Brakes', mi: 0, mo: 24, guide: '' }] })
+  ] };
+  const run = app(JSON.stringify(db));
+  const html = run("nextUpCards(nextUp())");
+  assert.match(html, /quickLog\('a','Oil'\)/);
+  assert.match(html, /delRem\('b','r2'\)/);
+  assert.match(html, /setGuide\('a','r1'\)/);
+  // removing another car's reminder works while All Cars is selected
+  assert.equal(run("(delRem('b', 'r2'), db.vehicles[1].reminders.length)"), 0);
+  assert.equal(run('db.sel'), 'all');
+});

@@ -374,8 +374,16 @@ function checksCard(v) {
       ${checks.map(c => `<div class="row"><label style="flex:1"><input type="checkbox" style="width:auto" ${c.done ? 'checked' : ''} onchange="toggleCheck('${v.id}','${c.id}')"> <span style="${c.done ? 'text-decoration:line-through;color:var(--mu)' : ''}">${esc(c.text)}</span></label><button class="del" onclick="delCheck('${v.id}','${c.id}')">✕</button></div>`).join('')}
       <form class="row" onsubmit="addCheck(event,'${v.id}')"><input name="text" placeholder="Something to check or decide…" required><button class="sec">Add</button></form></div>`;
 }
+function reminderCard(cv, r, s, note) {
+  return `<div class="card" style="border-left:4px solid ${carColor(cv)}">
+    <div class="row"><h3>${dot(cv)}${esc(cv.name)} · ${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>
+    ${dueLine(cv, r)}
+    <div class="mu">${s.text} · every ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}</div>
+    ${note || ''}
+    <div class="row" style="margin-top:8px"><span><button class="sec" onclick="quickLog('${cv.id}','${encArg(r.name)}')">Log it now</button> ${r.guide ? `<a href="${esc(r.guide)}" target="_blank" rel="noopener noreferrer"><button class="sec">Guide ↗</button></a>` : ''} <button class="sec" onclick="setGuide('${cv.id}','${r.id}')">${r.guide ? 'Edit guide' : 'Add guide'}</button></span><button class="del" onclick="delRem('${cv.id}','${r.id}')">Remove</button></div></div>`;
+}
 function nextUpCards(items) {
-  return items.map(({ v: cv, r, s }) => `<div class="card" style="border-left:4px solid ${carColor(cv)}"><div class="row"><h3>${dot(cv)}${esc(cv.name)} · ${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>${dueLine(cv, r)}<div class="mu">${s.text}</div></div>`).join('');
+  return items.map(({ v: cv, r, s }) => reminderCard(cv, r, s)).join('');
 }
 function pickCar(id) { db.sel = id; saveLocal(); render(); }
 function setCarColor(c) { veh().color = c; save(); render(); }
@@ -386,8 +394,9 @@ function setMilesPerYear(e) {
   veh().milesPerYear = n; save(); render();
 }
 function setCarNotes(el) { veh().notes = el.value; save(); }
-function setGuide(id) {
-  const r = veh().reminders.find(r => r.id === id);
+function setGuide(carId, id) {
+  const r = db.vehicles.find(x => x.id === carId)?.reminders.find(r => r.id === id);
+  if (!r) return;
   const url = prompt('Guide link (video or manual URL), blank to remove:', r.guide || '');
   if (url === null) return;
   if (url.trim() && !/^https?:\/\//i.test(url.trim())) return toast('Enter a full http(s) link.');
@@ -458,17 +467,17 @@ const views = {
       ${db.vehicles.map(v => checksCard(v)).join('')}`;
   },
   home(v) {
-    const list = v.reminders.map(r => ({ r, s: status(v, r.name, r.mi, r.mo) })).sort((a, b) => a.s.sort - b.s.sort);
+    const list = v.reminders.map(r => ({ r, s: status(v, r.name, r.mi, r.mo), d: dueInfo(v, r) }))
+      .sort((a, b) => (a.d?.days ?? 1e9) - (b.d?.days ?? 1e9) || a.s.sort - b.s.sort);
     const hasGuide = is2001Miata(v) || is2013Sonic(v) || canConfirm2023Gti(v);
     const guide = hasGuide ? getMilestones(v) : [];
     return `${checksCard(v)}
       <div class="card"><div class="row"><div><h3>Odometer</h3><div class="mu">Update before each task</div></div>
       <form class="row" onsubmit="setOdo(event)" style="width:55%"><input name="odo" type="text" inputmode="numeric" pattern="[0-9]+(,[0-9]{3})*" title="Enter mileage as whole numbers" oninput="formatMileage(this)" value="${mileageValue(v.odo)}" required><button>Save</button></form></div></div>
-      <h2>Upcoming maintenance</h2>
-      ${list.map(({ r, s }) => `<div class="card"><div class="row"><h3>${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>
-        <div class="mu">Every ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}</div>${dueLine(v, r)}<div>${s.text}</div>
-        ${hasGuide && !guide.some(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly && m.mi === r.mi && m.mo === r.mo) ? '<div class="mu">Review this reminder against the manufacturer schedule in Service guide; it may differ or not be covered.</div>' : ''}
-        <div class="row"><span><button class="sec" onclick="quickLog('${encArg(r.name)}')">Log it now</button> ${r.guide ? `<a href="${esc(r.guide)}" target="_blank" rel="noopener noreferrer"><button class="sec">Guide ↗</button></a>` : ''} <button class="sec" onclick="setGuide('${r.id}')">${r.guide ? 'Edit guide' : 'Add guide'}</button></span><button class="del" onclick="delRem('${r.id}')">Remove</button></div></div>`).join('')
+      <h2>Next up — ${esc(v.name)}</h2>
+      ${list.map(({ r, s }) => reminderCard(v, r, s,
+        hasGuide && !guide.some(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly && m.mi === r.mi && m.mo === r.mo)
+          ? '<div class="mu">Review this reminder against the manufacturer schedule in Service guide; it may differ or not be covered.</div>' : '')).join('')
         || '<div class="card mu">No reminders yet. Open <b>Service guide</b> to add reminders, or add your own in <b>Log</b>.</div>'}`;
   },
   log(v) {
@@ -573,8 +582,8 @@ function backupCards() {
 }
 
 function setOdo(e) { e.preventDefault(); veh().odo = parseMileage(new FormData(e.target).get('odo')); save(); render(); }
-function quickLog(name) { name = decodeURIComponent(name); db.tab = 'log'; saveLocal(); render(); document.querySelector('[name=type]').value = name; document.querySelector('[name=notes]').focus(); }
-function delRem(id) { if (!confirm('Remove this reminder?')) return; const v = veh(); v.reminders = v.reminders.filter(r => r.id !== id); save(); render(); }
+function quickLog(carId, name) { name = decodeURIComponent(name); db.sel = carId; db.tab = 'log'; saveLocal(); render(); document.querySelector('[name=type]').value = name; document.querySelector('[name=notes]').focus(); }
+function delRem(carId, id) { if (!confirm('Remove this reminder?')) return; const v = db.vehicles.find(x => x.id === carId); if (!v) return; v.reminders = v.reminders.filter(r => r.id !== id); save(); render(); }
 function setServiceSchedule(schedule) {
   if (!is2001Miata(veh()) || !veh().miataUSMarket || !['', 'normal', 'severe', 'puerto-rico'].includes(schedule)) return toast('Invalid service schedule.');
   veh().serviceSchedule = schedule;
