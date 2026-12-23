@@ -689,20 +689,20 @@ function samplePhotoColor() {
   img.src = v.photo;
 }
 const BODY_ASSETS = [
-  { match: v => is2001Miata(v), file: 'assets/body-miata.jpg', rear: 22.8, front: 80.5, cy: 63.2, dia: 17.4, stockDia: 586, len: 3945 },
-  { match: v => canConfirm2023Gti(v), file: 'assets/body-gti.jpg', rear: 22.5, front: 84.5, cy: 66, dia: 19, stockDia: 660, len: 4260 },
-  { match: v => is2013Sonic(v), file: 'assets/body-sonic.jpg', rear: 20.5, front: 82.5, cy: 68, dia: 18.5, stockDia: 620, len: 4039 }
+  { match: v => is2001Miata(v), file: 'body-miata.jpg', rear: 22.8, front: 80.5, cy: 63.2, dia: 17.4, stockDia: 586, len: 3945 },
+  { match: v => canConfirm2023Gti(v), file: 'body-gti.jpg', rear: 22.5, front: 84.5, cy: 66, dia: 19, stockDia: 660, len: 4260 },
+  { match: v => is2013Sonic(v), file: 'body-sonic.jpg', rear: 20.5, front: 82.5, cy: 68, dia: 18.5, stockDia: 620, len: 4039 }
 ];
 function fitmentStage(v, f, tireDiaMm) {
   const a = BODY_ASSETS.find(x => x.match(v));
   if (!a) return null;
   const wPct = a.dia * tireDiaMm / a.stockDia;
   const dropPct = f.drop / a.len * 100 * (1100 / 622);
-  const wheel = cx => `<img src="assets/wheel-split5-bronze.png" alt="" style="position:absolute;width:${wPct}%;left:${cx - wPct / 2}%;top:${a.cy - wPct * 1100 / 622 / 2}%;border-radius:50%">`;
+  const wheel = cx => `<img src="wheel-split5-bronze.png" alt="" style="position:absolute;width:${wPct}%;left:${cx - wPct / 2}%;top:${a.cy - wPct * 1100 / 622 / 2}%;border-radius:50%">`;
   return `<div style="position:relative;aspect-ratio:1100/622;background:#0d0f12;border-radius:12px;overflow:hidden">
     <img src="${a.file}" alt="${esc(v.name)} side profile" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:translateY(${dropPct}%)">
     ${wheel(a.rear)}${wheel(a.front)}</div>
-    <div class="mu">Generated body asset + wheel asset, composited at true scale. If the image is blank, the asset files still need uploading to the repo (assets/ folder).</div>`;
+    <div class="mu">Generated body asset + wheel asset, composited at true scale. If the image is blank, the asset files still need uploading to the repo (repo root).</div>`;
 }
 function fitmentView(v) {
   const f = v.fitment;
