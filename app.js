@@ -10,7 +10,7 @@ const ICONS = {
   wrench: '<path d="M14.7 6.3a4.6 4.6 0 0 0-6.1 6.1L3 18l3 3 5.6-5.6a4.6 4.6 0 0 0 6.1-6.1L14 13l-3-3 3.7-3.7z"/>',
   wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6M5.6 5.6l4.2 4.2M14.2 14.2l4.2 4.2M18.4 5.6l-4.2 4.2M9.8 14.2l-4.2 4.2"/>',
   book: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
-  car: '<path d="M5 17l1.7-5.2A2 2 0 0 1 8.6 10.3h6.8a2 2 0 0 1 1.9 1.5L19 17"/><path d="M4 17h16v3h-2M4 20h2"/><path d="M8 20h8"/><circle cx="7" cy="17.5" r="0.6" fill="currentColor"/><circle cx="17" cy="17.5" r="0.6" fill="currentColor"/><path d="M8.2 10.3l1-3h5.6l1 3"/>',
+  car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
   flag: '<path d="M5 21V4"/><path d="M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>',
   records: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
   pencil: '<path d="M17 3.5a2.8 2.8 0 1 1 4 4L8 20.5l-5 1 1-5z"/>',
@@ -641,12 +641,18 @@ const views = {
     const list = v.reminders.map(r => ({ r, s: status(v, r.name, r.mi, r.mo), d: dueInfo(v, r) }))
       .sort((a, b) => (a.d?.days ?? 1e9) - (b.d?.days ?? 1e9) || a.s.sort - b.s.sort);
     const hasGuide = is2001Miata(v) || is2013Sonic(v) || canConfirm2023Gti(v);
-    const guide = hasGuide ? getMilestones(v) : [];
+    const guide = getMilestones(v);
     return `${heroCard(v)}${statStrip(v)}${shortcutRow()}
       <h2>Next up — ${esc(v.name)}</h2>
-      ${list.map(({ r, s }) => reminderCard(v, r, s,
-        hasGuide && !guide.some(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly && m.mi === r.mi && m.mo === r.mo)
-          ? '<div class="mu">Review this reminder against the manufacturer schedule in Records; it may differ or not be covered.</div>' : '')).join('')
+      ${list.map(({ r, s }) => {
+        const m = guide.find(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly);
+        const note = !m ? (hasGuide && guide.length ? '<div class="mu">Not covered by the manufacturer schedule in Records.</div>' : '')
+          : (m.mi !== r.mi || m.mo !== r.mo)
+            ? `<div style="color:var(--warn)">${hasGuide ? 'Records recommends' : 'Records estimate is'} every ${[m.mi && fmt(m.mi) + ' mi', m.mo && m.mo + ' mo'].filter(Boolean).join(' or ')} — your reminder is set to ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}.</div>
+               <button class="sec" style="margin-top:6px" onclick="updateReminderInterval('${v.id}','${r.id}',${m.mi || 0},${m.mo || 0})">Use Records interval</button>`
+            : '';
+        return reminderCard(v, r, s, note);
+      }).join('')
         || '<div class="card mu">No reminders yet. Open <b>Records</b> to add reminders, or add your own in <b>Log</b>.</div>'}`;
   },
   log(v) {
@@ -826,6 +832,13 @@ function addMile(i) {
   if (!m || m.manualOnly) return toast('This interval needs to be set manually after checking the schedule.');
   if (v.reminders.some(r => r.name.toLowerCase() === m.name.toLowerCase())) return toast('This reminder already exists.');
   v.reminders.push({ id: uid(), name: m.name, mi: m.mi, mo: m.mo }); save(); render();
+}
+function updateReminderInterval(carId, remId, mi, mo) {
+  const v = db.vehicles.find(x => x.id === carId);
+  const r = v?.reminders.find(x => x.id === remId);
+  if (!r) return;
+  if (!confirm(`Update ${r.name} to ${[mi && fmt(mi) + ' miles', mo && mo + ' months'].filter(Boolean).join(' or ')}?`)) return;
+  r.mi = mi; r.mo = mo; save(); render();
 }
 function updateMile(i) {
   const v = veh(), m = getMilestones(v)[i];

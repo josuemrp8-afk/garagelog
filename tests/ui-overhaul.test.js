@@ -160,4 +160,22 @@ test('pit stop brakes: worst-only or inner+outer per corner, user decides', () =
   assert.equal(norm.mode, 'worst');
   assert.equal(norm.pad, 60);
   assert.equal(norm.inner, null);
+test('home flags reminder intervals that differ from Records', () => {
+  const run = app(db([]));
+  run("(() => { const v = veh(); v.info = { year: '2001', make: 'MAZDA', model: 'MX-5' }; v.miataUSMarket = true; v.serviceSchedule = 'normal'; v.reminders = [{ id: 'r1', name: 'Engine oil & filter', mi: 7500, mo: 12, guide: '' }]; v.logs = [{ id: 'l1', type: 'Engine oil & filter', date: '2026-11-14', odo: 93466 }]; return 1; })()");
+  const home = run("views.home(veh())");
+  assert.match(home, /Records recommends every/);
+  assert.match(home, /Use Records interval/);
+});
+
+test('interval mismatch flag covers Sonic, GTI and generic cars too', () => {
+  const run = app(db([]));
+  const setup = (info, extra, job = 'Engine oil & filter') => run(`(() => { const v = veh(); v.info = ${JSON.stringify(info)}; ${extra}
+    v.reminders = [{ id: 'r1', name: '${job}', mi: 10000, mo: 24, guide: '' }];
+    v.logs = [{ id: 'l1', type: '${job}', date: '2026-01-01', odo: 90000 }]; return views.home(v); })()`);
+  assert.match(setup({ year: '2013', make: 'CHEVROLET', model: 'Sonic', engine: '1.8L', trans: 'Automatic' },
+    "v.sonicMarket = 'us'; v.sonicSchedule = 'normal';", 'Tire rotation'), /Records recommends every/);
+  assert.match(setup({ year: '2023', make: 'VOLKSWAGEN', model: 'Golf GTI' },
+    "v.confirm2023Gti = true;"), /Records recommends every/);
+  assert.match(setup({ year: '2018', make: 'SUBARU', model: 'Outback' }, ''), /Records estimate is every/);
 });
