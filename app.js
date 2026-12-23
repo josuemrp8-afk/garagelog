@@ -663,6 +663,31 @@ const FACTORY_COLORS = [
   { match: v => is2013Sonic(v), label: '2013 Sonic factory colors', colors: [['Summit White', '#f2f2f2'], ['Black Granite', '#17191c'], ['Silver Ice', '#c9ced4'], ['Cyber Gray', '#565d63'], ['Crystal Red', '#8e1f2f'], ['Blue Topaz', '#1d4e6e'], ['Inferno Orange', '#d95d14']] },
   { match: v => canConfirm2023Gti(v), label: '2023 GTI factory colors', colors: [['Deep Black Pearl', '#101216'], ['Pure White', '#f4f4f4'], ['Kings Red', '#9e1b32'], ['Moonstone Gray', '#8b9299'], ['Atlantic Blue', '#1d4e79'], ['Pomelo Yellow', '#e8c832']] }
 ];
+function samplePhotoColor() {
+  const v = veh();
+  if (!v.photo) return toast('Add a hero photo on Home first.');
+  const img = new Image();
+  img.onload = () => {
+    const cv = document.createElement('canvas'); cv.width = 80; cv.height = 80;
+    const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, 80, 80);
+    const d = ctx.getImageData(0, 0, 80, 80).data, buckets = {};
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mx < 35 || mx > 245) continue; // skip shadows and blown highlights
+      const key = [r >> 4, g >> 4, b >> 4].join(',');
+      const sat = mx - mn;
+      buckets[key] = buckets[key] || { n: 0, r: 0, g: 0, b: 0, w: 0 };
+      const w = 1 + sat / 40; // favor saturated paint over grey background
+      buckets[key].n += w; buckets[key].r += r * w; buckets[key].g += g * w; buckets[key].b += b * w; buckets[key].w += w;
+    }
+    const best = Object.values(buckets).sort((a, b) => b.n - a.n)[0];
+    if (!best) return toast('Could not read a color from that photo.');
+    const hex = '#' + [best.r, best.g, best.b].map(x => Math.round(x / best.w).toString(16).padStart(2, '0')).join('');
+    saveFit('body', hex); toast('Body color sampled from photo: ' + hex);
+  };
+  img.src = v.photo;
+}
 function fitmentView(v) {
   const f = v.fitment, scale = 0.185; // px per mm, ~4.1 m car across 760 px
   const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
@@ -695,6 +720,7 @@ function fitmentView(v) {
     ${colors('finish', ['#b08d57', '#c0c6ce', '#15181d', '#4a5058', '#f2f2f2', '#7a1f2b'])}
     ${colors('caliper', ['#d7263d', '#f5c518', '#1f6fd7', '#2ea36b', '#e8e8e8', '#15181d', '#e86a17', '#7b2d8b'])}
     ${colors('body', ['#3a4149', '#15181d', '#e8e8e8', '#7a1f2b', '#1f3a6e', '#2e4a3a', '#c8ccd2'])}
+    ${v.photo ? '<button class="sec" onclick="samplePhotoColor()">Sample body color from hero photo</button>' : '<div class="mu">Add a hero photo on Home to sample its body color.</div>'}
     ${(() => { const pal = FACTORY_COLORS.find(x => x.match(v)); return pal ? `<div class="mu">${pal.label}:</div><div class="chips">${pal.colors.map(([n, c]) =>
       `<button class="chip ${f.body === c ? 'on' : ''}" onclick="saveFit('body','${c}')"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c};vertical-align:-2px"></span> ${n}</button>`).join('')}</div>` : ''; })()}
     ${slider('Wheel diameter', 'dia', 13, 22, 1, '″')}${slider('Wheel width', 'width', 5, 12, 0.5, '″')}
