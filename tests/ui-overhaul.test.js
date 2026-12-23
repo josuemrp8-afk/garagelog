@@ -165,3 +165,19 @@ test('interval mismatch flag covers Sonic, GTI and generic cars too', () => {
     "v.confirm2023Gti = true;"), /Records recommends every/);
   assert.match(setup({ year: '2018', make: 'SUBARU', model: 'Outback' }, ''), /Records estimate is every/);
 });
+
+test('pit stop brakes: worst-only or inner+outer per corner, user decides', () => {
+  const run = app(db([]));
+  run("pitSection = 'brakes'");
+  let html = run("views.tires(veh())");
+  assert.match(html, /Worst pad only/);
+  assert.match(html, /Inner \+ outer/);
+  run("(() => { const c = veh().brakes.corners.FL; c.mode = 'pair'; c.inner = 8.5; c.outer = 7; return 1; })()");
+  html = run("views.tires(veh())");
+  assert.match(html, /8\.5 \/ 7/);
+  assert.equal(run("brakeWorst(veh().brakes.corners.FL)"), 7);
+  const norm = run("(() => { const d = JSON.parse(JSON.stringify(db)); d.vehicles[0].brakes.corners.FL = { mode: 'bogus', pad: 999, inner: 'x' }; return normalizeDb(d).vehicles[0].brakes.corners.FL; })()");
+  assert.equal(norm.mode, 'worst');
+  assert.equal(norm.pad, 60);
+  assert.equal(norm.inner, null);
+});
