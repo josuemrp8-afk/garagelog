@@ -688,6 +688,22 @@ function samplePhotoColor() {
   };
   img.src = v.photo;
 }
+const BODY_ASSETS = [
+  { match: v => is2001Miata(v), file: 'assets/body-miata.jpg', rear: 22.8, front: 80.5, cy: 63.2, dia: 17.4, stockDia: 586, len: 3945 },
+  { match: v => canConfirm2023Gti(v), file: 'assets/body-gti.jpg', rear: 22.5, front: 84.5, cy: 66, dia: 19, stockDia: 660, len: 4260 },
+  { match: v => is2013Sonic(v), file: 'assets/body-sonic.jpg', rear: 20.5, front: 82.5, cy: 68, dia: 18.5, stockDia: 620, len: 4039 }
+];
+function fitmentStage(v, f, tireDiaMm) {
+  const a = BODY_ASSETS.find(x => x.match(v));
+  if (!a) return null;
+  const wPct = a.dia * tireDiaMm / a.stockDia;
+  const dropPct = f.drop / a.len * 100 * (1100 / 622);
+  const wheel = cx => `<img src="assets/wheel-split5-bronze.png" alt="" style="position:absolute;width:${wPct}%;left:${cx - wPct / 2}%;top:${a.cy - wPct * 1100 / 622 / 2}%;border-radius:50%">`;
+  return `<div style="position:relative;aspect-ratio:1100/622;background:#0d0f12;border-radius:12px;overflow:hidden">
+    <img src="${a.file}" alt="${esc(v.name)} side profile" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:translateY(${dropPct}%)">
+    ${wheel(a.rear)}${wheel(a.front)}</div>
+    <div class="mu">Generated body asset + wheel asset, composited at true scale. If the image is blank, the asset files still need uploading to the repo (assets/ folder).</div>`;
+}
 function fitmentView(v) {
   const f = v.fitment;
   // Real proportions per profile: length/height/wheelbase in mm, scaled to fit 800px.
@@ -737,8 +753,9 @@ function fitmentView(v) {
     <input type="range" min="${min}" max="${max}" step="${step}" value="${f[field]}" onchange="saveFit('${field}',this.value)"></label>`;
   const colors = (field, list) => `<div class="row"><span class="mu">${field === 'caliper' ? 'Caliper' : field === 'body' ? 'Body' : 'Wheel finish'}</span><span>${list.map(c =>
     `<button onclick="saveFit('${field}','${c}')" style="background:${c};width:26px;height:26px;border-radius:50%;padding:0;margin-left:4px;${f[field] === c ? 'outline:2px solid var(--tx)' : ''}" aria-label="${field} ${c}"></button>`).join('')}</span></div>`;
+  const stage = fitmentStage(v, f, tireDiaMm);
   return `<div class="card"><h2 style="margin:0">Fitment — ${esc(v.name)}</h2>
-    <svg viewBox="0 0 800 280" style="width:100%;background:radial-gradient(ellipse at 50% 85%,#1c2129,#0d0f12);border-radius:12px">
+    ${stage || `<svg viewBox="0 0 800 280" style="width:100%;background:radial-gradient(ellipse at 50% 85%,#1c2129,#0d0f12);border-radius:12px">
       <ellipse cx="400" cy="${ground + 4}" rx="350" ry="10" fill="#000" opacity=".55"/>
       <line x1="10" y1="${ground}" x2="790" y2="${ground}" stroke="#333a44" stroke-width="2"/>
       <path d="${bodyPath}" fill="${f.body}" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/>
@@ -747,7 +764,7 @@ function fitmentView(v) {
       <ellipse cx="${Rt - 26}" cy="${sillY - 48}" rx="17" ry="6" fill="#f5e9c8" opacity=".9" transform="rotate(-14 ${Rt - 26} ${sillY - 48})"/>
       <rect x="${L + 6}" y="${sillY - 44}" width="16" height="7" rx="3" fill="#c22" opacity=".9"/>
       ${wheelSvg(rearX, cy, f, scale)}${wheelSvg(frontX, cy, f, scale)}
-    </svg>
+    </svg>`}
     <div class="mu">${f.dia}x${f.width} ET${f.offset} · ${f.tireW}/${f.tireA}R${f.dia} · overall Ø ${Math.round(tireDiaMm)} mm · drop ${f.drop} mm · poke vs stock ≈ ${poke >= 0 ? '+' : ''}${poke} mm</div>
     <div class="chips">${['coupe', 'hatch', 'sedan'].map(p => `<button class="chip ${f.profile === p ? 'on' : ''}" onclick="saveFit('profile','${p}')">${p}</button>`).join('')}
     ${[['five', '5-spoke'], ['split5', 'Split-5'], ['mesh', 'Mesh'], ['multi', 'Multi'], ['dish', 'Dish']].map(([s2, l]) =>
