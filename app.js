@@ -689,29 +689,64 @@ function samplePhotoColor() {
   img.src = v.photo;
 }
 function fitmentView(v) {
-  const f = v.fitment, scale = 0.185; // px per mm, ~4.1 m car across 760 px
+  const f = v.fitment;
+  // Real proportions per profile: length/height/wheelbase in mm, scaled to fit 800px.
+  const P = {
+    coupe: { len: 3945, hgt: 1225, wb: 2265, frontOver: 830 },
+    hatch: { len: 4260, hgt: 1475, wb: 2630, frontOver: 860 },
+    sedan: { len: 4520, hgt: 1460, wb: 2700, frontOver: 920 }
+  }[f.profile];
+  const scale = 720 / P.len, ground = 258;
+  const x0 = 40, frontX = x0 + (P.len - P.frontOver) * scale, rearX = frontX - P.wb * scale;
   const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
-  const R = tireDiaMm / 2 * scale, ground = 252, cy = ground - R;
+  const R = tireDiaMm / 2 * scale, cy = ground - R;
   const dropPx = f.drop * scale;
-  const archR = R + Math.max(4, 34 * scale - dropPx);
-  const bodies = {
-    coupe: 'M40,208 C60,196 120,188 210,182 C290,150 360,128 450,126 C540,128 600,150 660,176 C720,184 752,196 758,210 L756,224',
-    hatch: 'M40,210 C55,192 110,182 200,176 C270,138 350,118 460,116 C570,118 640,140 690,168 C735,180 756,194 758,210 L756,224',
-    sedan: 'M40,210 C60,194 130,184 220,178 C300,142 380,122 470,122 C560,124 620,148 680,174 C730,184 754,196 758,210 L756,224'
-  };
-  const body = `<path d="${bodies[f.profile]} L700,226 A ${archR} ${archR} 0 0 0 ${700 - archR * 2},226 L${205 + archR},226 A ${archR} ${archR} 0 0 0 ${205 - archR},226 L44,226 Z"
-    fill="${f.body}" stroke="rgba(255,255,255,.25)" transform="translate(0,${dropPx})"/>`;
-  const glass = `<path d="M300,168 C360,140 420,132 470,134 C530,136 575,152 610,170 Z" fill="#12161c" opacity=".85" transform="translate(0,${dropPx})"/>`;
+  const archR = R + Math.max(3, (30 - f.drop) * scale);
+  const roofY = ground - P.hgt * scale + dropPx, sillY = ground - 130 * scale + dropPx;
+  const L = x0, Rt = x0 + P.len * scale;
+  const shapes = {
+    // NB Miata-ish: long low hood, cabin set back, short deck
+    coupe: {
+      body: `M${L + 6},${sillY - 26} C${L + 30},${sillY - 52} ${L + 90},${sillY - 66} ${rearX + 40},${sillY - 74}
+        C${rearX + 120},${roofY + 34} ${frontX - 150},${roofY + 6} ${frontX - 60},${roofY + 10}
+        C${frontX + 30},${roofY + 40} ${frontX + 70},${sillY - 78} ${Rt - 60},${sillY - 62}
+        C${Rt - 18},${sillY - 52} ${Rt - 4},${sillY - 34} ${Rt - 2},${sillY - 12}`,
+      glass: `M${rearX + 118},${sillY - 76} C${rearX + 150},${roofY + 40} ${frontX - 140},${roofY + 16} ${frontX - 72},${roofY + 20}
+        C${frontX - 30},${roofY + 44} ${frontX + 6},${sillY - 80} ${frontX + 20},${sillY - 76} Z`
+    },
+    hatch: {
+      body: `M${L + 6},${sillY - 30} C${L + 24},${sillY - 96} ${L + 70},${roofY + 26} ${rearX + 60},${roofY + 8}
+        C${frontX - 170},${roofY} ${frontX - 90},${roofY + 16} ${frontX - 30},${sillY - 92}
+        C${Rt - 70},${sillY - 80} ${Rt - 16},${sillY - 60} ${Rt - 2},${sillY - 16}`,
+      glass: `M${rearX + 40},${sillY - 92} C${rearX + 70},${roofY + 34} ${frontX - 160},${roofY + 14} ${frontX - 96},${roofY + 26}
+        C${frontX - 60},${roofY + 52} ${frontX - 38},${sillY - 92} ${frontX - 20},${sillY - 92} Z`
+    },
+    sedan: {
+      body: `M${L + 6},${sillY - 28} C${L + 40},${sillY - 62} ${L + 110},${sillY - 72} ${rearX + 30},${sillY - 76}
+        C${rearX + 110},${roofY + 22} ${frontX - 190},${roofY + 4} ${frontX - 90},${roofY + 12}
+        C${frontX - 10},${roofY + 44} ${frontX + 40},${sillY - 84} ${Rt - 70},${sillY - 70}
+        C${Rt - 20},${sillY - 58} ${Rt - 4},${sillY - 36} ${Rt - 2},${sillY - 14}`,
+      glass: `M${rearX + 96},${sillY - 78} C${rearX + 140},${roofY + 34} ${frontX - 180},${roofY + 16} ${frontX - 104},${roofY + 22}
+        C${frontX - 50},${roofY + 48} ${frontX - 8},${sillY - 84} ${frontX + 6},${sillY - 78} Z`
+    }
+  }[f.profile];
+  const bodyPath = `${shapes.body} L${Rt - 2},${sillY} L${frontX + archR},${sillY} A ${archR} ${archR} 0 0 0 ${frontX - archR},${sillY}
+    L${rearX + archR},${sillY} A ${archR} ${archR} 0 0 0 ${rearX - archR},${sillY} L${L + 4},${sillY} Z`;
   const poke = Math.round(f.width * 25.4 / 2 - f.offset - 62);
   const slider = (label, field, min, max, step, unit) => `<label class="mu">${label}: <b>${f[field]}${unit}</b>
     <input type="range" min="${min}" max="${max}" step="${step}" value="${f[field]}" onchange="saveFit('${field}',this.value)"></label>`;
   const colors = (field, list) => `<div class="row"><span class="mu">${field === 'caliper' ? 'Caliper' : field === 'body' ? 'Body' : 'Wheel finish'}</span><span>${list.map(c =>
     `<button onclick="saveFit('${field}','${c}')" style="background:${c};width:26px;height:26px;border-radius:50%;padding:0;margin-left:4px;${f[field] === c ? 'outline:2px solid var(--tx)' : ''}" aria-label="${field} ${c}"></button>`).join('')}</span></div>`;
   return `<div class="card"><h2 style="margin:0">Fitment — ${esc(v.name)}</h2>
-    <svg viewBox="0 0 800 280" style="width:100%;background:radial-gradient(ellipse at 50% 80%,#1c2129,#0d0f12);border-radius:12px">
+    <svg viewBox="0 0 800 280" style="width:100%;background:radial-gradient(ellipse at 50% 85%,#1c2129,#0d0f12);border-radius:12px">
+      <ellipse cx="400" cy="${ground + 4}" rx="350" ry="10" fill="#000" opacity=".55"/>
       <line x1="10" y1="${ground}" x2="790" y2="${ground}" stroke="#333a44" stroke-width="2"/>
-      ${body}${glass}
-      ${wheelSvg(205, cy, f, scale)}${wheelSvg(700 - archR + (archR - R) + R - R + 0, cy, f, scale)}
+      <path d="${bodyPath}" fill="${f.body}" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/>
+      <path d="${shapes.glass}" fill="#10141a" opacity=".92"/>
+      <path d="M${(rearX + frontX) / 2 + 30},${sillY - 74} L${(rearX + frontX) / 2 + 26},${sillY - 6}" stroke="rgba(0,0,0,.35)" stroke-width="2"/>
+      <ellipse cx="${Rt - 26}" cy="${sillY - 48}" rx="17" ry="6" fill="#f5e9c8" opacity=".9" transform="rotate(-14 ${Rt - 26} ${sillY - 48})"/>
+      <rect x="${L + 6}" y="${sillY - 44}" width="16" height="7" rx="3" fill="#c22" opacity=".9"/>
+      ${wheelSvg(rearX, cy, f, scale)}${wheelSvg(frontX, cy, f, scale)}
     </svg>
     <div class="mu">${f.dia}x${f.width} ET${f.offset} · ${f.tireW}/${f.tireA}R${f.dia} · overall Ø ${Math.round(tireDiaMm)} mm · drop ${f.drop} mm · poke vs stock ≈ ${poke >= 0 ? '+' : ''}${poke} mm</div>
     <div class="chips">${['coupe', 'hatch', 'sedan'].map(p => `<button class="chip ${f.profile === p ? 'on' : ''}" onclick="saveFit('profile','${p}')">${p}</button>`).join('')}
