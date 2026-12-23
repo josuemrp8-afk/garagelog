@@ -81,7 +81,7 @@ test('no emoji in the UI; nav uses line icons', () => {
   assert.doesNotMatch(src, /[\u{1F000}-\u{1FAFF}\u{2600}-\u{26FF}\u{270F}\u{FE0F}]/u);
   const run = app(db([]));
   assert.match(run("icon('wheel')"), /<svg/);
-  assert.deepEqual(run("TABS.map(t => t[1])"), ['due', 'wrench', 'wheel', 'book', 'car']);
+  assert.deepEqual(run("TABS.map(t => t[1])"), ['home', 'wrench', 'wheel', 'book', 'car']);
 });
 
 test('app icon matches the dark gradient theme', () => {
@@ -101,4 +101,33 @@ test('iOS gets a PNG touch icon, not the letter fallback', () => {
   assert.match(html, /apple-touch-icon" href="apple-touch-icon\.png"/);
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
   assert.ok(manifest.icons.some(i => i.type === 'image/png' && i.sizes === '512x512'));
+});
+
+test('home landing: hero, stats, shortcuts, full Next up; checks live on Log', () => {
+  const run = app(db([tire('t1', 'FL')]));
+  run("(() => { veh().photo = 'data:image/jpeg;base64,AAAA'; veh().reminders = [{ id: 'r1', name: 'Oil', mi: 5000, mo: 6, guide: '' }]; veh().logs = [{ id: 'l1', type: 'Oil', date: '2026-01-01', odo: 90000 }]; veh().checks = [{ id: 'c1', text: 'Pinch weld', done: false }]; return 1; })()");
+  const home = run("views.home(veh())");
+  assert.match(home, /class="hero"/);
+  assert.match(home, /data:image\/jpeg/);
+  assert.match(home, /Next due/);
+  assert.match(home, /Log service/);
+  assert.match(home, /Next up — Miata/);
+  assert.doesNotMatch(home, /Pending checks/);
+  const log = run("views.log(veh())");
+  assert.match(log, /Pending checks/);
+  assert.match(log, /Odometer/);
+  assert.deepEqual(run("TABS.map(t => t[2])"), ['Home', 'Log', 'Tires', 'Guide', 'Car']);
+});
+
+test('heroPick rotates among photo cars and normalizeDb caps photo size', () => {
+  const run = app(db([]));
+  assert.equal(run("heroPick([{ id: 'a', photo: 'x' }, { id: 'b', photo: '' }], 'a')?.id"), 'a');
+  assert.equal(run("heroPick([{ id: 'a', photo: 'x' }, { id: 'b', photo: 'y' }], 'a', () => 0.9)?.id"), 'b');
+  assert.equal(run("heroPick([{ id: 'a', photo: '' }], null)"), null);
+  const ok = run("normalizeDb({ vehicles: [{ id: 'a', photo: 'data:image/jpeg;base64,AAAA' }] }).vehicles[0].photo");
+  assert.match(ok, /^data:image/);
+  const big = run("normalizeDb({ vehicles: [{ id: 'a', photo: 'data:image/jpeg;base64,' + 'A'.repeat(800000) }] }).vehicles[0].photo");
+  assert.equal(big, '');
+  const evil = run("normalizeDb({ vehicles: [{ id: 'a', photo: 'https://example.com/x.jpg' }] }).vehicles[0].photo");
+  assert.equal(evil, '');
 });

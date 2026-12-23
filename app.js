@@ -3,7 +3,7 @@ const KEY = 'garagelog.db';
 const POS = ['FL', 'FR', 'RL', 'RR'];
 const SET_PRESETS = ['Summer Tires', 'Winter Tires', 'All-Season Tires', 'Track Tires', 'Storage Tires'];
 const POS_NAME = { FL: 'Front Left', FR: 'Front Right', RL: 'Rear Left', RR: 'Rear Right', Stored: 'Stored', Retired: 'Retired' };
-const TABS = [['home', 'due', 'Due'], ['log', 'wrench', 'Log'], ['tires', 'wheel', 'Tires'], ['miles', 'book', 'Guide'], ['car', 'car', 'Car']];
+const TABS = [['home', 'home', 'Home'], ['log', 'wrench', 'Log'], ['tires', 'wheel', 'Tires'], ['miles', 'book', 'Guide'], ['car', 'car', 'Car']];
 // Inline line icons (Lucide-style, stroke only) — no emoji anywhere in the UI.
 const ICONS = {
   due: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="16.5" cy="16.5" r="3.5" fill="var(--bg)"/><path d="M16.5 14.5v2l1.5 1"/>',
@@ -11,7 +11,9 @@ const ICONS = {
   wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6M5.6 5.6l4.2 4.2M14.2 14.2l4.2 4.2M18.4 5.6l-4.2 4.2M9.8 14.2l-4.2 4.2"/>',
   book: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
   car: '<path d="M4 16l1.6-6A2 2 0 0 1 7.5 8.5h9a2 2 0 0 1 1.9 1.5L20 16"/><path d="M3 16h18v4h-2.5M3 20h2.5"/><circle cx="7.5" cy="18" r="1.8"/><circle cx="16.5" cy="18" r="1.8"/><path d="M9.3 18h5.4"/>',
-  pencil: '<path d="M17 3.5a2.8 2.8 0 1 1 4 4L8 20.5l-5 1 1-5z"/>'
+  pencil: '<path d="M17 3.5a2.8 2.8 0 1 1 4 4L8 20.5l-5 1 1-5z"/>',
+  home: '<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'
 };
 const icon = (name, size = 22) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -290,6 +292,7 @@ function normalizeDb(d) {
     for (const k of ['logs', 'reminders', 'tires', 'checks']) if (!Array.isArray(v[k])) v[k] = [];
     v.color = CAR_COLORS.includes(v.color) ? v.color : CAR_COLORS[0];
     v.notes = String(v.notes || ''); v.milesPerYear = Math.max(0, +v.milesPerYear || 0);
+    v.photo = /^data:image\/(jpeg|png|webp);base64,/.test(v.photo || '') && v.photo.length < 700000 ? v.photo : '';
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
     for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; r.guide = /^https?:\/\//i.test(r.guide || '') ? String(r.guide) : ''; }
     v.checks = v.checks.filter(c => c && typeof c === 'object').map(c => ({ id: safeId(c.id), text: String(c.text || ''), done: !!c.done })).filter(c => c.text);
@@ -456,6 +459,7 @@ function render() {
     ? `<div class="card"><h2>Welcome</h2><p>Add your first car with <b>+ Car</b>. Enter a VIN to auto-fill its specs.</p></div>${backupCards()}`
     : db.sel === 'all' ? views.all()
     : views[db.tab](v);
+  heroRotation();
 }
 function go(t) { db.tab = t; saveLocal(); render(); window.scrollTo(0, 0); }
 $('#veh').onchange = e => { db.sel = e.target.value; saveLocal(); render(); };
@@ -468,34 +472,105 @@ function addVehicle() {
   db.vehicles.push(v); db.sel = v.id; db.tab = 'car'; save(); render();
 }
 
+
+// ---- Home landing: hero photo per car ----
+let heroCarId = null, heroTimer = null;
+function heroPick(cars, currentId, rand = Math.random) {
+  const pool = cars.filter(v => v.photo);
+  if (!pool.length) return null;
+  if (pool.length === 1) return pool[0];
+  let next;
+  do { next = pool[Math.floor(rand() * pool.length)]; } while (next.id === currentId);
+  return next;
+}
+function shuffleHero() { const n = heroPick(db.vehicles, heroCarId); if (n) { heroCarId = n.id; render(); } }
+function heroRotation() {
+  if (typeof clearInterval === 'function') clearInterval(heroTimer); heroTimer = null;
+  if (db.tab === 'home' && db.sel === 'all' && db.vehicles.filter(v => v.photo).length > 1)
+    if (typeof setInterval === 'function') heroTimer = setInterval(shuffleHero, 10000);
+}
+function setPhoto(carId, input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    const v = db.vehicles.find(x => x.id === carId);
+    if (v) { v.photo = cv.toDataURL('image/jpeg', 0.72); save(); render(); }
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+}
+function removePhoto(carId) {
+  const v = db.vehicles.find(x => x.id === carId);
+  if (v && confirm('Remove the photo for ' + v.name + '?')) { v.photo = ''; save(); render(); }
+}
+function mountedSetOf(v) { return v.tires.find(t => POS.includes(t.pos))?.set; }
+function heroCard(v, opts = {}) {
+  const set = mountedSetOf(v);
+  const title = [v.info?.year, v.info?.make, v.info?.model].filter(Boolean).join(' ') || v.name;
+  return `<div class="hero" ${opts.shuffle ? 'onclick="shuffleHero()" title="Tap for another car"' : ''}>
+    ${v.photo ? `<img src="${v.photo}" alt="${esc(v.name)}">` : `<div class="heroempty">${icon('camera', 34)}<div>No photo yet for ${esc(v.name)}</div></div>`}
+    <div class="herofade"></div>
+    <div class="herotext"><div class="herotitle">${esc(title)}</div>
+    <div class="mu" style="color:#d6dbe2">${fmt(v.odo)} mi${set ? ' · ' + esc(set) + ' on car' : ''}</div></div>
+    <label class="herobtn" onclick="event.stopPropagation()">${icon('camera', 15)} ${v.photo ? 'Change' : 'Add photo'}
+      <input type="file" accept="image/*" style="display:none" onchange="setPhoto('${v.id}',this)"></label>
+    ${v.photo && !opts.shuffle ? `<button class="herobtn herodel" onclick="removePhoto('${v.id}')">✕</button>` : ''}
+  </div>`;
+}
+function statStrip(v) {
+  const up = nextUp().filter(i => i.v.id === v.id)[0];
+  const last = [...v.logs].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const open = (v.checks || []).filter(c => !c.done).length;
+  const cell = (k, a, b) => `<div class="stat"><div class="statk">${k}</div><div class="statv">${a}</div><div class="mu">${b}</div></div>`;
+  return `<div class="card stats">
+    ${cell('Next due', up ? esc(up.r.name) : '—', up?.d.dueDate ? fmtDate(up.d.dueDate) : up ? fmt(up.d.dueOdo) + ' mi' : 'No reminders')}
+    ${cell('Last service', last ? esc(last.type) : '—', last ? last.date : 'Nothing logged')}
+    ${cell('Checks', open ? open + ' pending' : 'All clear', open ? 'in the Log tab' : '')}
+  </div>`;
+}
+function shortcutRow() {
+  const b = (tab, ic, label) => `<button class="shortcut" onclick="go('${tab}')">${icon(ic, 24)}<span>${label}</span></button>`;
+  return `<div class="shortcuts">${b('log', 'wrench', 'Log service')}${b('tires', 'wheel', 'Tires')}${b('miles', 'book', 'Guide')}${b('car', 'car', 'Car')}</div>`;
+}
+
 const views = {
   all() {
-    if (db.tab !== 'home') return `<div class="card"><h2>Pick a car</h2><p class="mu">This tab shows one car at a time. The Due tab with All Cars selected shows everything together.</p>
+    if (db.tab === 'home') {
+      if (!db.vehicles.some(v => v.id === heroCarId && v.photo)) heroCarId = heroPick(db.vehicles, null)?.id || db.vehicles[0].id;
+      const hero = db.vehicles.find(v => v.id === heroCarId) || db.vehicles[0];
+      const up = nextUp();
+      return `${heroCard(hero, { shuffle: true })}${statStrip(hero)}${shortcutRow()}
+        <h2>Next up — all cars</h2>
+        ${up.length ? nextUpCards(up) : '<div class="card mu">No reminders with a due date yet. Add reminders per car in Log or Guide.</div>'}`;
+    }
+    const pick = `<div class="card"><h2>Pick a car</h2><p class="mu">This tab shows one car at a time. The Home tab with All Cars selected shows everything together.</p>
       ${db.vehicles.map(v => `<button class="sec" style="margin:4px 4px 0 0" onclick="pickCar('${v.id}')">${dot(v)}${esc(v.name)}</button>`).join('')}</div>`;
-    const up = nextUp();
-    return `<h2>Next up — all cars</h2>
-      ${up.length ? nextUpCards(up) : '<div class="card mu">No reminders with a due date yet. Add reminders per car in Log or Service guide.</div>'}
-      ${db.vehicles.map(v => checksCard(v)).join('')}`;
+    return db.tab === 'log' ? db.vehicles.map(v => checksCard(v)).join('') + pick : pick;
   },
   home(v) {
     const list = v.reminders.map(r => ({ r, s: status(v, r.name, r.mi, r.mo), d: dueInfo(v, r) }))
       .sort((a, b) => (a.d?.days ?? 1e9) - (b.d?.days ?? 1e9) || a.s.sort - b.s.sort);
     const hasGuide = is2001Miata(v) || is2013Sonic(v) || canConfirm2023Gti(v);
     const guide = hasGuide ? getMilestones(v) : [];
-    return `${checksCard(v)}
-      <div class="card"><div class="row"><div><h3>Odometer</h3><div class="mu">Update before each task</div></div>
-      <form class="row" onsubmit="setOdo(event)" style="width:55%"><input name="odo" type="text" inputmode="numeric" pattern="[0-9]+(,[0-9]{3})*" title="Enter mileage as whole numbers" oninput="formatMileage(this)" value="${mileageValue(v.odo)}" required><button>Save</button></form></div></div>
+    return `${heroCard(v)}${statStrip(v)}${shortcutRow()}
       <h2>Next up — ${esc(v.name)}</h2>
       ${list.map(({ r, s }) => reminderCard(v, r, s,
         hasGuide && !guide.some(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly && m.mi === r.mi && m.mo === r.mo)
-          ? '<div class="mu">Review this reminder against the manufacturer schedule in Service guide; it may differ or not be covered.</div>' : '')).join('')
-        || '<div class="card mu">No reminders yet. Open <b>Guide</b> to add reminders, or add your own in <b>Log</b>.</div>'}
-      <button class="bigbtn" onclick="go('log')">Log service</button>`;
+          ? '<div class="mu">Review this reminder against the manufacturer schedule in Guide; it may differ or not be covered.</div>' : '')).join('')
+        || '<div class="card mu">No reminders yet. Open <b>Guide</b> to add reminders, or add your own in <b>Log</b>.</div>'}`;
   },
   log(v) {
     const logs = [...v.logs].sort((a, b) => b.odo - a.odo || b.date.localeCompare(a.date));
     const names = [...new Set([...getMilestones(v).map(m => m.name), ...v.logs.map(l => l.type)])];
     return `<datalist id="types">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="card"><div class="row"><div><h3>Odometer</h3><div class="mu">Update before each task</div></div>
+      <form class="row" onsubmit="setOdo(event)" style="width:55%"><input name="odo" type="text" inputmode="numeric" pattern="[0-9]+(,[0-9]{3})*" title="Enter mileage as whole numbers" oninput="formatMileage(this)" value="${mileageValue(v.odo)}" required><button>Save</button></form></div></div>
+      ${checksCard(v)}
       <div class="card"><h2>Add service record</h2><form id="logform" onsubmit="addLog(event)">
         <input name="type" list="types" placeholder="What did you do? (e.g. Engine oil & filter)" required>
         <div class="grid"><input name="date" type="date" value="${today()}" required><input name="odo" type="text" inputmode="numeric" pattern="[0-9]+(,[0-9]{3})*" title="Enter mileage as whole numbers" oninput="formatMileage(this)" placeholder="Mileage" value="${v.odo ? mileageValue(v.odo) : ''}" required></div>
