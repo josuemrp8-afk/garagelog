@@ -181,3 +181,18 @@ test('pit stop brakes: worst-only or inner+outer per corner, user decides', () =
   assert.equal(norm.pad, 60);
   assert.equal(norm.inner, null);
 });
+
+test('fitment visualizer is experimental-only and true-scale', () => {
+  const run = app(db([]));
+  run("pitSection = 'fitment'");
+  assert.doesNotMatch(run("views.tires(veh())"), /Fitment —/);
+  run("db.experimental = true");
+  const html = run("views.tires(veh())");
+  assert.match(html, /Fitment —/);
+  assert.match(html, /Caliper/);
+  assert.match(html, /overall Ø/);
+  const norm = run("(() => { const d = JSON.parse(JSON.stringify(db)); d.vehicles[0].fitment = { style: 'bogus', caliper: 'red', dia: 99 }; return normalizeDb(d).vehicles[0].fitment; })()");
+  assert.equal(norm.style, 'split5');
+  assert.equal(norm.caliper, '#d7263d');
+  assert.equal(norm.dia, 22);
+});

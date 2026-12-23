@@ -52,3 +52,14 @@ Engine bay and interior at 1:1, suspension topology simulation, generated assets
 - No gamification, no emoji.
 - Accuracy claims stay honest: label what's measured/parametric vs. approximate/stylized.
 - **Anti-bloat rule (Josue, Dec 23, 2026):** every expansion ships behind an "Experimental" toggle in Garage, default off. A new user sees only the simple app; expansions are invisible until enabled. If a direction doesn't work out, the flagged code is deleted in one PR and the simple app continues untouched.
+
+## Asset sourcing research (Dec 23, 2026)
+
+Importing existing 3D art is technically easy (Blender/BeamNG models convert to glTF for three.js); licensing is per-asset:
+
+- **Blendkit**: Royalty Free/CC0, commercial use OK, but Royalty Free bars redistributing the model itself — shipping the file in-app needs their blessing.
+- **Sketchfab**: per-model Creative Commons; CC0/CC BY usable (credit for BY), NC/ND not. Good wheels exist; it's a curation job.
+- **BeamNG mods**: authors own their work and set licenses (mostly personal/no-redistribution); explicit permission is the route, and authors are reachable.
+- **Trademark**: branded wheel designs carry trademark even when the mesh is CC0 — fine for a personal visualizer, careful once commerce flows.
+
+**Better backbone: procedural wheel generation.** A wheel is parameters — spoke count/shape/taper, split vs single, concavity, lip, finish. Generating meshes (Phase 2) or vector art (Phase 1) from parameters gets close to a specific wheel's look with zero licensing, any size/offset, tiny footprint. Curated CC0/CC BY models and manufacturer partnerships layer on top later.

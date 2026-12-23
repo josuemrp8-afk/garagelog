@@ -307,6 +307,16 @@ function normalizeDb(d) {
       v.brakes[ax] = { name: String(a.name || ''), date: String(a.date || ''), odo: +a.odo || 0 };
     }
     v.brakes.fluid = { type: String(b.fluid?.type || ''), date: String(b.fluid?.date || '') };
+    const f = v.fitment && typeof v.fitment === 'object' ? v.fitment : {};
+    const num = (x, lo, hi, dflt) => isNaN(+x) || x == null ? dflt : Math.max(lo, Math.min(hi, +x));
+    const hex = (x, dflt) => /^#[0-9a-f]{6}$/i.test(x || '') ? x : dflt;
+    v.fitment = {
+      profile: ['coupe', 'hatch', 'sedan'].includes(f.profile) ? f.profile : 'coupe',
+      style: ['five', 'split5', 'mesh', 'multi', 'dish'].includes(f.style) ? f.style : 'split5',
+      finish: hex(f.finish, '#b08d57'), caliper: hex(f.caliper, '#d7263d'), body: hex(f.body, '#3a4149'),
+      dia: num(f.dia, 13, 22, 15), width: num(f.width, 5, 12, 8), offset: num(f.offset, -20, 70, 35),
+      tireW: num(f.tireW, 155, 355, 205), tireA: num(f.tireA, 25, 80, 50), drop: num(f.drop, -20, 80, 25)
+    };
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
     for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; r.guide = /^https?:\/\//i.test(r.guide || '') ? String(r.guide) : ''; }
     v.checks = v.checks.filter(c => c && typeof c === 'object').map(c => ({ id: safeId(c.id), text: String(c.text || ''), done: !!c.done })).filter(c => c.text);
@@ -319,6 +329,7 @@ function normalizeDb(d) {
   d.vehicles = d.vehicles.filter(v => !(d.deleted[v.id] > 0 && d.deleted[v.id] >= (v.ts || 0)));
   if (!TABS.some(([k]) => k === d.tab)) d.tab = 'home';
   if (d.sel !== 'all' && !d.vehicles.some(v => v.id === d.sel)) d.sel = d.vehicles[0]?.id || null;
+  d.experimental = !!d.experimental;
   d.ts = +d.ts || 0;
   return d;
 }
@@ -623,6 +634,67 @@ function brakesView(v) {
     <div class="grid"><label class="mu">Type<input value="${esc(b.fluid.type)}" placeholder="e.g. DOT 4" onchange="saveFluid('type',this.value)"></label>
     <label class="mu">Last changed<input type="date" value="${esc(b.fluid.date)}" onchange="saveFluid('date',this.value)"></label></div></div>`;
 }
+// ---- Phase 1 fitment visualizer (experimental, opt-in) ----
+function setExperimental(on) { db.experimental = on; saveLocal(); render(); }
+function saveFit(field, val) { const f = veh().fitment; f[field] = isNaN(+val) || ['profile','style','finish','caliper','body'].includes(field) ? val : +val; save(); render(); }
+function wheelSvg(cx, cy, f, scale) {
+  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const R = tireDiaMm / 2 * scale, rimR = f.dia * 25.4 / 2 * scale;
+  const spokes = { five: 5, split5: 10, mesh: 12, multi: 7, dish: 0 }[f.style];
+  let sp = '';
+  for (let i = 0; i < spokes; i++) {
+    const pair = f.style === 'split5' ? (i % 2 ? 7 : -7) : 0;
+    const a = (i * 360 / spokes + pair) * Math.PI / 180;
+    const wdt = f.style === 'mesh' ? 2.2 : 5;
+    sp += `<line x1="${cx + Math.cos(a) * rimR * 0.18}" y1="${cy + Math.sin(a) * rimR * 0.18}" x2="${cx + Math.cos(a) * rimR * 0.92}" y2="${cy + Math.sin(a) * rimR * 0.92}" stroke="${f.finish}" stroke-width="${wdt}" stroke-linecap="round"/>`;
+  }
+  if (f.style === 'dish') sp = `<circle cx="${cx}" cy="${cy}" r="${rimR * 0.94}" fill="${f.finish}"/>` +
+    [0, 72, 144, 216, 288].map(d => { const a = d * Math.PI / 180; return `<circle cx="${cx + Math.cos(a) * rimR * 0.55}" cy="${cy + Math.sin(a) * rimR * 0.55}" r="${rimR * 0.16}" fill="#14171c"/>`; }).join('');
+  return `<circle cx="${cx}" cy="${cy}" r="${R}" fill="#101216"/>
+    <circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#262b33" stroke-width="2"/>
+    <circle cx="${cx}" cy="${cy}" r="${rimR}" fill="#1a1e24"/>
+    <path d="M ${cx + rimR * 0.62} ${cy - rimR * 0.55} A ${rimR * 0.82} ${rimR * 0.82} 0 0 1 ${cx + rimR * 0.62} ${cy + rimR * 0.55} L ${cx + rimR * 0.34} ${cy + rimR * 0.42} A ${rimR * 0.55} ${rimR * 0.55} 0 0 0 ${cx + rimR * 0.34} ${cy - rimR * 0.42} Z" fill="${f.caliper}"/>
+    ${sp}
+    <circle cx="${cx}" cy="${cy}" r="${rimR}" fill="none" stroke="${f.finish}" stroke-width="3"/>
+    <circle cx="${cx}" cy="${cy}" r="${rimR * 0.16}" fill="${f.finish}"/>`;
+}
+function fitmentView(v) {
+  const f = v.fitment, scale = 0.185; // px per mm, ~4.1 m car across 760 px
+  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const R = tireDiaMm / 2 * scale, ground = 252, cy = ground - R;
+  const dropPx = f.drop * scale;
+  const archR = R + Math.max(4, 34 * scale - dropPx);
+  const bodies = {
+    coupe: 'M40,208 C60,196 120,188 210,182 C290,150 360,128 450,126 C540,128 600,150 660,176 C720,184 752,196 758,210 L756,224',
+    hatch: 'M40,210 C55,192 110,182 200,176 C270,138 350,118 460,116 C570,118 640,140 690,168 C735,180 756,194 758,210 L756,224',
+    sedan: 'M40,210 C60,194 130,184 220,178 C300,142 380,122 470,122 C560,124 620,148 680,174 C730,184 754,196 758,210 L756,224'
+  };
+  const body = `<path d="${bodies[f.profile]} L700,226 A ${archR} ${archR} 0 0 0 ${700 - archR * 2},226 L${205 + archR},226 A ${archR} ${archR} 0 0 0 ${205 - archR},226 L44,226 Z"
+    fill="${f.body}" stroke="rgba(255,255,255,.25)" transform="translate(0,${dropPx})"/>`;
+  const glass = `<path d="M300,168 C360,140 420,132 470,134 C530,136 575,152 610,170 Z" fill="#12161c" opacity=".85" transform="translate(0,${dropPx})"/>`;
+  const poke = Math.round(f.width * 25.4 / 2 - f.offset - 62);
+  const slider = (label, field, min, max, step, unit) => `<label class="mu">${label}: <b>${f[field]}${unit}</b>
+    <input type="range" min="${min}" max="${max}" step="${step}" value="${f[field]}" onchange="saveFit('${field}',this.value)"></label>`;
+  const colors = (field, list) => `<div class="row"><span class="mu">${field === 'caliper' ? 'Caliper' : field === 'body' ? 'Body' : 'Wheel finish'}</span><span>${list.map(c =>
+    `<button onclick="saveFit('${field}','${c}')" style="background:${c};width:26px;height:26px;border-radius:50%;padding:0;margin-left:4px;${f[field] === c ? 'outline:2px solid var(--tx)' : ''}" aria-label="${field} ${c}"></button>`).join('')}</span></div>`;
+  return `<div class="card"><h2 style="margin:0">Fitment — ${esc(v.name)}</h2>
+    <svg viewBox="0 0 800 280" style="width:100%;background:radial-gradient(ellipse at 50% 80%,#1c2129,#0d0f12);border-radius:12px">
+      <line x1="10" y1="${ground}" x2="790" y2="${ground}" stroke="#333a44" stroke-width="2"/>
+      ${body}${glass}
+      ${wheelSvg(205, cy, f, scale)}${wheelSvg(700 - archR + (archR - R) + R - R + 0, cy, f, scale)}
+    </svg>
+    <div class="mu">${f.dia}x${f.width} ET${f.offset} · ${f.tireW}/${f.tireA}R${f.dia} · overall Ø ${Math.round(tireDiaMm)} mm · drop ${f.drop} mm · poke vs stock ≈ ${poke >= 0 ? '+' : ''}${poke} mm</div>
+    <div class="chips">${['coupe', 'hatch', 'sedan'].map(p => `<button class="chip ${f.profile === p ? 'on' : ''}" onclick="saveFit('profile','${p}')">${p}</button>`).join('')}
+    ${[['five', '5-spoke'], ['split5', 'Split-5'], ['mesh', 'Mesh'], ['multi', 'Multi'], ['dish', 'Dish']].map(([s2, l]) =>
+      `<button class="chip ${f.style === s2 ? 'on' : ''}" onclick="saveFit('style','${s2}')">${l}</button>`).join('')}</div>
+    ${colors('finish', ['#b08d57', '#c0c6ce', '#15181d', '#4a5058', '#f2f2f2', '#7a1f2b'])}
+    ${colors('caliper', ['#d7263d', '#f5c518', '#1f6fd7', '#2ea36b', '#e8e8e8', '#15181d', '#e86a17', '#7b2d8b'])}
+    ${colors('body', ['#3a4149', '#15181d', '#e8e8e8', '#7a1f2b', '#1f3a6e', '#2e4a3a', '#c8ccd2'])}
+    ${slider('Wheel diameter', 'dia', 13, 22, 1, '″')}${slider('Wheel width', 'width', 5, 12, 0.5, '″')}
+    ${slider('Offset', 'offset', -20, 70, 1, ' ET')}${slider('Tire width', 'tireW', 155, 355, 5, ' mm')}
+    ${slider('Tire aspect', 'tireA', 25, 80, 5, '')}${slider('Drop', 'drop', -20, 80, 5, ' mm')}
+    <div class="mu">Experimental Phase 1: true-scale proportions, style-family wheel art. Brand-exact art comes later (see ROADMAP.md).</div></div>`;
+}
 const views = {
   all() {
     if (db.tab === 'home') {
@@ -677,8 +749,9 @@ const views = {
   tires(v) {
     const toggle = `<div class="chips">
       <button class="chip ${pitSection === 'tires' ? 'on' : ''}" onclick="setPit('tires')">Tires</button>
-      <button class="chip ${pitSection === 'brakes' ? 'on' : ''}" onclick="setPit('brakes')">Brakes</button></div>`;
-    return toggle + (pitSection === 'brakes' ? brakesView(v) : this.tiresBody(v));
+      <button class="chip ${pitSection === 'brakes' ? 'on' : ''}" onclick="setPit('brakes')">Brakes</button>
+      ${db.experimental ? `<button class="chip ${pitSection === 'fitment' ? 'on' : ''}" onclick="setPit('fitment')">Fitment</button>` : ''}</div>`;
+    return toggle + (pitSection === 'brakes' ? brakesView(v) : pitSection === 'fitment' && db.experimental ? fitmentView(v) : this.tiresBody(v));
   },
   tiresBody(v) {
     const sets = [...new Set(v.tires.map(t => t.set))];
@@ -783,6 +856,7 @@ const views = {
       <label>Notes<textarea rows="3" placeholder="Anything to remember about this car…" onchange="setCarNotes(this)">${esc(v.notes || '')}</textarea></label>
       <form onsubmit="decodeVin(event)"><input name="vin" value="${esc(v.vin)}" placeholder="17-character VIN" maxlength="17" autocapitalize="characters" required><button>Load info from VIN</button></form>
       ${rows.length ? `<div class="car" style="margin-top:10px">${rows.map(([k, x]) => `<div><span>${k}</span><br>${esc(x)}</div>`).join('')}</div>` : ''}
+      <label class="mu" style="display:block;margin-top:10px"><input type="checkbox" style="width:auto" ${db.experimental ? 'checked' : ''} onchange="setExperimental(this.checked)"> Experimental features (fitment visualizer in Pit Stop)</label>
       <div style="margin-top:10px"><button class="sec" onclick="renameCar()">Rename</button> <button class="del" onclick="delCar()">Delete car</button></div></div>
       ${backupCards()}`;
   }
