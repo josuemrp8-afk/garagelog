@@ -388,13 +388,32 @@ function checksCard(v) {
       ${checks.map(c => `<div class="row"><label style="flex:1"><input type="checkbox" style="width:auto" ${c.done ? 'checked' : ''} onchange="toggleCheck('${v.id}','${c.id}')"> <span style="${c.done ? 'text-decoration:line-through;color:var(--mu)' : ''}">${esc(c.text)}</span></label><button class="del" onclick="delCheck('${v.id}','${c.id}')">✕</button></div>`).join('')}
       <form class="row" onsubmit="addCheck(event,'${v.id}')"><input name="text" placeholder="Something to check or decide…" required><button class="sec">Add</button></form></div>`;
 }
+function intervalProgress(v, r) {
+  const last = lastLog(v, r.name);
+  if (!last || (!r.mi && !r.mo)) return null;
+  const fracs = [];
+  if (r.mi) fracs.push((v.odo - last.odo) / r.mi);
+  if (r.mo) {
+    const start = new Date(last.date + 'T12:00:00'), end = addMonths(last.date, r.mo);
+    fracs.push((Date.now() - start) / (end - start));
+  }
+  return Math.max(0, Math.min(1, Math.max(...fracs)));
+}
 function reminderCard(cv, r, s, note) {
-  return `<div class="card" style="border-left:4px solid ${carColor(cv)}">
-    <div class="row"><h3>${dot(cv)}${esc(cv.name)} · ${esc(r.name)}</h3><span class="tag ${s.cls}">${s.label}</span></div>
-    ${dueLine(cv, r)}
-    <div class="mu">${s.text} · every ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}</div>
+  const d = dueInfo(cv, r);
+  const prog = intervalProgress(cv, r);
+  const line = !d ? s.text
+    : [d.dueDate && fmtDate(d.dueDate), d.dueOdo != null && fmt(d.dueOdo) + ' mi',
+       d.days != null && (d.days < 0 ? -d.days + ' days overdue' : d.days === 0 ? 'due today' : 'in ' + d.days + ' days')]
+      .filter(Boolean).join(' · ');
+  const title = db.sel === 'all' ? `${dot(cv)}${esc(cv.name)} · ${esc(r.name)}` : esc(r.name);
+  return `<details class="card rem" style="border-left:4px solid ${carColor(cv)}">
+    <summary><div class="row"><h3>${title}</h3><span class="tag ${s.cls}">${s.label}</span></div>
+    <div class="mu">${line}</div>
+    ${prog != null ? `<div class="pbar"><i style="width:${Math.round(prog * 100)}%;${s.cls === 'over' ? 'background:var(--bad)' : ''}"></i></div>` : ''}</summary>
+    <div class="mu" style="margin-top:8px">${s.text} · every ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}</div>
     ${note || ''}
-    <div class="row" style="margin-top:8px"><span><button class="sec" onclick="quickLog('${cv.id}','${encArg(r.name)}')">Log it now</button> ${r.guide ? `<a href="${esc(r.guide)}" target="_blank" rel="noopener noreferrer"><button class="sec">Guide ↗</button></a>` : ''} <button class="sec" onclick="setGuide('${cv.id}','${r.id}')">${r.guide ? 'Edit guide' : 'Add guide'}</button></span><button class="del" onclick="delRem('${cv.id}','${r.id}')">Remove</button></div></div>`;
+    <div class="row" style="margin-top:8px"><span><button class="sec" onclick="quickLog('${cv.id}','${encArg(r.name)}')">Log it now</button> ${r.guide ? `<a href="${esc(r.guide)}" target="_blank" rel="noopener noreferrer"><button class="sec">Guide ↗</button></a>` : ''} <button class="sec" onclick="setGuide('${cv.id}','${r.id}')">${r.guide ? 'Edit guide' : 'Add guide'}</button></span><button class="del" onclick="delRem('${cv.id}','${r.id}')">Remove</button></div></details>`;
 }
 function nextUpCards(items) {
   return items.map(({ v: cv, r, s }) => reminderCard(cv, r, s)).join('');
