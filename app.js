@@ -577,12 +577,18 @@ const views = {
     const list = v.reminders.map(r => ({ r, s: status(v, r.name, r.mi, r.mo), d: dueInfo(v, r) }))
       .sort((a, b) => (a.d?.days ?? 1e9) - (b.d?.days ?? 1e9) || a.s.sort - b.s.sort);
     const hasGuide = is2001Miata(v) || is2013Sonic(v) || canConfirm2023Gti(v);
-    const guide = hasGuide ? getMilestones(v) : [];
+    const guide = getMilestones(v);
     return `${heroCard(v)}${statStrip(v)}${shortcutRow()}
       <h2>Next up — ${esc(v.name)}</h2>
-      ${list.map(({ r, s }) => reminderCard(v, r, s,
-        hasGuide && !guide.some(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly && m.mi === r.mi && m.mo === r.mo)
-          ? '<div class="mu">Review this reminder against the manufacturer schedule in Records; it may differ or not be covered.</div>' : '')).join('')
+      ${list.map(({ r, s }) => {
+        const m = guide.find(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly);
+        const note = !m ? (hasGuide && guide.length ? '<div class="mu">Not covered by the manufacturer schedule in Records.</div>' : '')
+          : (m.mi !== r.mi || m.mo !== r.mo)
+            ? `<div style="color:var(--warn)">${hasGuide ? 'Records recommends' : 'Records estimate is'} every ${[m.mi && fmt(m.mi) + ' mi', m.mo && m.mo + ' mo'].filter(Boolean).join(' or ')} — your reminder is set to ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}.</div>
+               <button class="sec" style="margin-top:6px" onclick="updateReminderInterval('${v.id}','${r.id}',${m.mi || 0},${m.mo || 0})">Use Records interval</button>`
+            : '';
+        return reminderCard(v, r, s, note);
+      }).join('')
         || '<div class="card mu">No reminders yet. Open <b>Records</b> to add reminders, or add your own in <b>Log</b>.</div>'}`;
   },
   log(v) {
@@ -756,6 +762,13 @@ function addMile(i) {
   if (!m || m.manualOnly) return toast('This interval needs to be set manually after checking the schedule.');
   if (v.reminders.some(r => r.name.toLowerCase() === m.name.toLowerCase())) return toast('This reminder already exists.');
   v.reminders.push({ id: uid(), name: m.name, mi: m.mi, mo: m.mo }); save(); render();
+}
+function updateReminderInterval(carId, remId, mi, mo) {
+  const v = db.vehicles.find(x => x.id === carId);
+  const r = v?.reminders.find(x => x.id === remId);
+  if (!r) return;
+  if (!confirm(`Update ${r.name} to ${[mi && fmt(mi) + ' miles', mo && mo + ' months'].filter(Boolean).join(' or ')}?`)) return;
+  r.mi = mi; r.mo = mo; save(); render();
 }
 function updateMile(i) {
   const v = veh(), m = getMilestones(v)[i];
