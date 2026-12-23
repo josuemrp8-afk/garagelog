@@ -658,6 +658,11 @@ function wheelSvg(cx, cy, f, scale) {
     <circle cx="${cx}" cy="${cy}" r="${rimR}" fill="none" stroke="${f.finish}" stroke-width="3"/>
     <circle cx="${cx}" cy="${cy}" r="${rimR * 0.16}" fill="${f.finish}"/>`;
 }
+const FACTORY_COLORS = [
+  { match: v => is2001Miata(v), label: '2001 MX-5 factory colors', colors: [['Classic Red', '#a6192e'], ['Brilliant Black', '#0d0d0f'], ['Sunlight Silver', '#c8ccd2'], ['Emerald Mica', '#14453d'], ['Sapphire Blue', '#1d3a6e'], ['Crystal Blue', '#7fa8c9'], ['Midnight Blue', '#101d33'], ['Vivid Yellow', '#f2c500']] },
+  { match: v => is2013Sonic(v), label: '2013 Sonic factory colors', colors: [['Summit White', '#f2f2f2'], ['Black Granite', '#17191c'], ['Silver Ice', '#c9ced4'], ['Cyber Gray', '#565d63'], ['Crystal Red', '#8e1f2f'], ['Blue Topaz', '#1d4e6e'], ['Inferno Orange', '#d95d14']] },
+  { match: v => canConfirm2023Gti(v), label: '2023 GTI factory colors', colors: [['Deep Black Pearl', '#101216'], ['Pure White', '#f4f4f4'], ['Kings Red', '#9e1b32'], ['Moonstone Gray', '#8b9299'], ['Atlantic Blue', '#1d4e79'], ['Pomelo Yellow', '#e8c832']] }
+];
 function fitmentView(v) {
   const f = v.fitment, scale = 0.185; // px per mm, ~4.1 m car across 760 px
   const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
@@ -690,6 +695,8 @@ function fitmentView(v) {
     ${colors('finish', ['#b08d57', '#c0c6ce', '#15181d', '#4a5058', '#f2f2f2', '#7a1f2b'])}
     ${colors('caliper', ['#d7263d', '#f5c518', '#1f6fd7', '#2ea36b', '#e8e8e8', '#15181d', '#e86a17', '#7b2d8b'])}
     ${colors('body', ['#3a4149', '#15181d', '#e8e8e8', '#7a1f2b', '#1f3a6e', '#2e4a3a', '#c8ccd2'])}
+    ${(() => { const pal = FACTORY_COLORS.find(x => x.match(v)); return pal ? `<div class="mu">${pal.label}:</div><div class="chips">${pal.colors.map(([n, c]) =>
+      `<button class="chip ${f.body === c ? 'on' : ''}" onclick="saveFit('body','${c}')"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c};vertical-align:-2px"></span> ${n}</button>`).join('')}</div>` : ''; })()}
     ${slider('Wheel diameter', 'dia', 13, 22, 1, '″')}${slider('Wheel width', 'width', 5, 12, 0.5, '″')}
     ${slider('Offset', 'offset', -20, 70, 1, ' ET')}${slider('Tire width', 'tireW', 155, 355, 5, ' mm')}
     ${slider('Tire aspect', 'tireA', 25, 80, 5, '')}${slider('Drop', 'drop', -20, 80, 5, ' mm')}
