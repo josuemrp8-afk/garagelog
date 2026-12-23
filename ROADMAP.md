@@ -51,3 +51,4 @@ Engine bay and interior at 1:1, suspension topology simulation, generated assets
 - Offline-first, self-service: 3D is an enhancement layer, never a dependency; no AI agent required at runtime.
 - No gamification, no emoji.
 - Accuracy claims stay honest: label what's measured/parametric vs. approximate/stylized.
+- **Anti-bloat rule (Josue, Dec 23, 2026):** every expansion ships behind an "Experimental" toggle in Garage, default off. A new user sees only the simple app; expansions are invisible until enabled. If a direction doesn't work out, the flagged code is deleted in one PR and the simple app continues untouched.
