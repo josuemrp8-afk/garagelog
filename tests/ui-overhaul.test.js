@@ -95,3 +95,10 @@ test('app icon matches the dark gradient theme', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
   assert.equal(manifest.theme_color, '#0d0f12');
 });
+
+test('iOS gets a PNG touch icon, not the letter fallback', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /apple-touch-icon" href="apple-touch-icon\.png"/);
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
+  assert.ok(manifest.icons.some(i => i.type === 'image/png' && i.sizes === '512x512'));
+});
