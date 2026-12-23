@@ -81,7 +81,7 @@ test('no emoji in the UI; nav uses line icons', () => {
   assert.doesNotMatch(src, /[\u{1F000}-\u{1FAFF}\u{2600}-\u{26FF}\u{270F}\u{FE0F}]/u);
   const run = app(db([]));
   assert.match(run("icon('wheel')"), /<svg/);
-  assert.deepEqual(run("TABS.map(t => t[1])"), ['home', 'wrench', 'wheel', 'book', 'car']);
+  assert.deepEqual(run("TABS.map(t => t[1])"), ['home', 'wrench', 'flag', 'records', 'car']);
 });
 
 test('app icon matches the dark gradient theme', () => {
@@ -116,7 +116,7 @@ test('home landing: hero, stats, shortcuts, full Next up; checks live on Log', (
   const log = run("views.log(veh())");
   assert.match(log, /Pending checks/);
   assert.match(log, /Odometer/);
-  assert.deepEqual(run("TABS.map(t => t[2])"), ['Home', 'Log', 'Tires', 'Guide', 'Car']);
+  assert.deepEqual(run("TABS.map(t => t[2])"), ['Home', 'Log', 'Pit Stop', 'Records', 'Garage']);
 });
 
 test('heroPick rotates among photo cars and normalizeDb caps photo size', () => {
