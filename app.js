@@ -295,6 +295,18 @@ function normalizeDb(d) {
     v.color = CAR_COLORS.includes(v.color) ? v.color : CAR_COLORS[0];
     v.notes = String(v.notes || ''); v.milesPerYear = Math.max(0, +v.milesPerYear || 0);
     v.photo = /^data:image\/(jpeg|png|webp);base64,/.test(v.photo || '') && v.photo.length < 700000 ? v.photo : '';
+    const b = v.brakes && typeof v.brakes === 'object' ? v.brakes : {};
+    const mm = x => x == null || x === '' || isNaN(+x) ? null : Math.max(0, Math.min(60, +x));
+    v.brakes = { corners: {}, front: {}, rear: {}, fluid: {} };
+    for (const pos of POS) {
+      const c = b.corners?.[pos] || {};
+      v.brakes.corners[pos] = { mode: c.mode === 'pair' ? 'pair' : 'worst', pad: mm(c.pad), inner: mm(c.inner), outer: mm(c.outer), rotor: mm(c.rotor) };
+    }
+    for (const ax of ['front', 'rear']) {
+      const a = b[ax] || {};
+      v.brakes[ax] = { name: String(a.name || ''), date: String(a.date || ''), odo: +a.odo || 0 };
+    }
+    v.brakes.fluid = { type: String(b.fluid?.type || ''), date: String(b.fluid?.date || '') };
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
     for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; r.guide = /^https?:\/\//i.test(r.guide || '') ? String(r.guide) : ''; }
     v.checks = v.checks.filter(c => c && typeof c === 'object').map(c => ({ id: safeId(c.id), text: String(c.text || ''), done: !!c.done })).filter(c => c.text);
@@ -559,6 +571,58 @@ function shortcutRow() {
   return `<div class="shortcuts">${b('log', 'wrench', 'Log service')}${b('tires', 'flag', 'Pit Stop')}${b('miles', 'records', 'Records')}${b('car', 'car', 'Garage')}</div>`;
 }
 
+let pitSection = 'tires', selBrakePos = 'FL';
+function setPit(sec) { pitSection = sec; render(); }
+function tapBrake(pos) { selBrakePos = pos; render(); }
+function brakeMode(mode) { veh().brakes.corners[selBrakePos].mode = mode; save(); render(); }
+function stepBrake(field, delta) {
+  const c = veh().brakes.corners[selBrakePos];
+  c[field] = Math.round(Math.max(0, Math.min(60, (c[field] ?? (field === 'rotor' ? 22 : 10)) + delta)) * 10) / 10;
+  save(); render();
+}
+function saveBrakeAxle(ax, field, val) { const a = veh().brakes[ax]; a[field] = field === 'odo' ? +val || 0 : val; save(); }
+function saveFluid(field, val) { veh().brakes.fluid[field] = val; save(); }
+function brakeWorst(c) {
+  const vals = c.mode === 'pair' ? [c.inner, c.outer].filter(x => x != null) : [c.pad].filter(x => x != null);
+  return vals.length ? Math.min(...vals) : null;
+}
+function brakesView(v) {
+  const b = v.brakes;
+  const corner = pos => {
+    const c = b.corners[pos], w = brakeWorst(c);
+    const col = w == null ? '#4b5563' : w >= 5 ? 'var(--ok)' : w >= 3 ? 'var(--warn)' : 'var(--bad)';
+    const label = c.mode === 'pair'
+      ? `${c.inner ?? '—'} / ${c.outer ?? '—'}<small> mm in/out</small>`
+      : `${c.pad ?? '—'}<small> mm pad</small>`;
+    return `<button class="corner c${pos} ${selBrakePos === pos ? 'sel' : ''}" onclick="tapBrake('${pos}')">
+      <b>${pos} · ${POS_NAME[pos].split(' ')[0]}</b>
+      <span class="big">${label}</span>
+      <span class="tbar" style="display:block"><i style="width:${w == null ? 0 : Math.min(100, w / 12 * 100)}%;background:${col}"></i></span>
+      ${c.rotor != null ? `<span class="mi">rotor ${c.rotor} mm</span>` : ''}</button>`;
+  };
+  const c = b.corners[selBrakePos];
+  const stepper = (label, field, step) => `<div class="row"><span>${label}</span><span class="stepper">
+    <button class="sec" onclick="stepBrake('${field}',${-step})">−</button>
+    <b>${c[field] ?? '—'} mm</b>
+    <button class="sec" onclick="stepBrake('${field}',${step})">+</button></span></div>`;
+  const axle = (ax, title) => `<div class="card"><h3>${title} pads</h3>
+    <label class="mu">Brand / compound<input value="${esc(b[ax].name)}" placeholder="e.g. Hawk HPS 5.0" onchange="saveBrakeAxle('${ax}','name',this.value)"></label>
+    <div class="grid"><label class="mu">Installed date<input type="date" value="${esc(b[ax].date)}" onchange="saveBrakeAxle('${ax}','date',this.value)"></label>
+    <label class="mu">Installed at (mi)<input type="number" inputmode="numeric" value="${b[ax].odo || ''}" onchange="saveBrakeAxle('${ax}','odo',this.value)"></label></div></div>`;
+  return `<div class="card"><h2 style="margin:0">Brakes</h2>
+    <div class="stage"><div class="carbody"></div>${POS.map(corner).join('')}</div>
+    <div class="mu" style="text-align:center">Tap a corner to measure. Bar fills toward a new pad (~12 mm); red under 3 mm.</div></div>
+    <div class="card"><h3>${POS_NAME[selBrakePos]} corner</h3>
+    <div class="chips"><button class="chip ${c.mode === 'worst' ? 'on' : ''}" onclick="brakeMode('worst')">Worst pad only</button>
+    <button class="chip ${c.mode === 'pair' ? 'on' : ''}" onclick="brakeMode('pair')">Inner + outer</button></div>
+    ${c.mode === 'pair' ? stepper('Inner pad', 'inner', 0.5) + stepper('Outer pad', 'outer', 0.5) : stepper('Worst pad', 'pad', 0.5)}
+    ${stepper('Rotor thickness', 'rotor', 0.1)}
+    <div class="mu">Drum brakes: record shoe thickness the same way.</div></div>
+    ${axle('front', 'Front')}${axle('rear', 'Rear')}
+    <div class="card"><h3>Brake fluid</h3>
+    <div class="grid"><label class="mu">Type<input value="${esc(b.fluid.type)}" placeholder="e.g. DOT 4" onchange="saveFluid('type',this.value)"></label>
+    <label class="mu">Last changed<input type="date" value="${esc(b.fluid.date)}" onchange="saveFluid('date',this.value)"></label></div></div>`;
+}
 const views = {
   all() {
     if (db.tab === 'home') {
@@ -605,6 +669,12 @@ const views = {
         <div class="mu">${l.date} · ${fmt(l.odo)} mi${l.cost ? ' · $' + Number(l.cost).toFixed(2) : ''}${l.parts ? ' · ' + esc(l.parts) : ''}</div>${l.notes ? `<div>${esc(l.notes)}</div>` : ''}</div>`).join('') || '<div class="mu">Nothing logged yet.</div>'}`;
   },
   tires(v) {
+    const toggle = `<div class="chips">
+      <button class="chip ${pitSection === 'tires' ? 'on' : ''}" onclick="setPit('tires')">Tires</button>
+      <button class="chip ${pitSection === 'brakes' ? 'on' : ''}" onclick="setPit('brakes')">Brakes</button></div>`;
+    return toggle + (pitSection === 'brakes' ? brakesView(v) : this.tiresBody(v));
+  },
+  tiresBody(v) {
     const sets = [...new Set(v.tires.map(t => t.set))];
     const mountedSet = v.tires.find(t => POS.includes(t.pos))?.set;
     if (!selTireId || !v.tires.some(t => t.id === selTireId)) {
