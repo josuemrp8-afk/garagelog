@@ -131,3 +131,17 @@ test('heroPick rotates among photo cars and normalizeDb caps photo size', () => 
   const evil = run("normalizeDb({ vehicles: [{ id: 'a', photo: 'https://example.com/x.jpg' }] }).vehicles[0].photo");
   assert.equal(evil, '');
 });
+
+test('reminder cards: two lines + progress bar, detail on expand', () => {
+  const run = app(db([]));
+  const frac = run("(() => { const v = veh(); v.odo = 1000; v.logs = [{ id: 'l', type: 'Oil', date: new Date().toISOString().slice(0, 10), odo: 0 }]; return intervalProgress(v, { name: 'Oil', mi: 2000, mo: 0 }); })()");
+  assert.equal(frac, 0.5);
+  const over = run("(() => { const v = veh(); v.odo = 3000; return intervalProgress(v, { name: 'Oil', mi: 2000, mo: 0 }); })()");
+  assert.equal(over, 1);
+  const html = run("(() => { const v = veh(); return reminderCard(v, { id: 'r1', name: 'Oil', mi: 2000, mo: 0, guide: '' }, status(v, 'Oil', 2000, 0)); })()");
+  assert.match(html, /class="pbar"/);
+  assert.match(html, /<details/);
+  assert.doesNotMatch(html, /Miata · Oil/);
+  const all = run("(() => { const v = veh(); db.sel = 'all'; return reminderCard(v, { id: 'r1', name: 'Oil', mi: 2000, mo: 0, guide: '' }, status(v, 'Oil', 2000, 0)); })()");
+  assert.match(all, /Miata · Oil/);
+});
