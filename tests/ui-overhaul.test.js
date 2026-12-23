@@ -160,6 +160,8 @@ test('pit stop brakes: worst-only or inner+outer per corner, user decides', () =
   assert.equal(norm.mode, 'worst');
   assert.equal(norm.pad, 60);
   assert.equal(norm.inner, null);
+});
+
 test('home flags reminder intervals that differ from Records', () => {
   const run = app(db([]));
   run("(() => { const v = veh(); v.info = { year: '2001', make: 'MAZDA', model: 'MX-5' }; v.miataUSMarket = true; v.serviceSchedule = 'normal'; v.reminders = [{ id: 'r1', name: 'Engine oil & filter', mi: 7500, mo: 12, guide: '' }]; v.logs = [{ id: 'l1', type: 'Engine oil & filter', date: '2026-11-14', odo: 93466 }]; return 1; })()");
