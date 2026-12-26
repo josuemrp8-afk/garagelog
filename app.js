@@ -339,16 +339,26 @@ function normalizeDb(d) {
       v.brakes[ax] = { name: String(a.name || ''), date: String(a.date || ''), odo: +a.odo || 0 };
     }
     v.brakes.fluid = { type: String(b.fluid?.type || ''), date: String(b.fluid?.date || '') };
-    const f = v.fitment && typeof v.fitment === 'object' ? v.fitment : {};
-    const num = (x, lo, hi, dflt) => isNaN(+x) || x == null ? dflt : Math.max(lo, Math.min(hi, +x));
-    const hex = (x, dflt) => /^#[0-9a-f]{6}$/i.test(x || '') ? x : dflt;
-    v.fitment = {
-      profile: ['coupe', 'hatch', 'sedan'].includes(f.profile) ? f.profile : 'coupe',
-      style: ['five', 'split5', 'mesh', 'multi', 'dish'].includes(f.style) ? f.style : 'split5',
-      finish: hex(f.finish, '#b08d57'), caliper: hex(f.caliper, '#d7263d'), body: hex(f.body, '#3a4149'),
-      dia: num(f.dia, 13, 22, 15), width: num(f.width, 5, 12, 8), offset: num(f.offset, -20, 70, 35),
-      tireW: num(f.tireW, 155, 355, 205), tireA: num(f.tireA, 25, 80, 50), drop: num(f.drop, -20, 80, 25)
+    const normFit = raw => {
+      const f = raw && typeof raw === 'object' ? raw : {};
+      const num = (x, lo, hi, dflt) => isNaN(+x) || x == null ? dflt : Math.max(lo, Math.min(hi, +x));
+      const optNum = (x, lo, hi) => x == null || x === '' || isNaN(+x) ? null : Math.max(lo, Math.min(hi, +x));
+      const hex = (x, dflt) => /^#[0-9a-f]{6}$/i.test(x || '') ? x : dflt;
+      return {
+        profile: ['coupe', 'hatch', 'sedan'].includes(f.profile) ? f.profile : 'coupe',
+        style: ['five', 'six', 'split5', 'mesh', 'multi', 'dish'].includes(f.style) ? f.style : 'split5',
+        wheelMode: f.wheelMode === 'photo' ? 'photo' : 'proc',
+        finish: hex(f.finish, '#b08d57'), caliper: hex(f.caliper, '#d7263d'), body: f.body === '' ? '' : hex(f.body, ''),
+        dia: num(f.dia, 13, 22, 15), width: num(f.width, 5, 12, 8), offset: num(f.offset, -20, 70, 35),
+        tireW: num(f.tireW, 155, 355, 205), tireA: num(f.tireA, 25, 80, 50), drop: num(f.drop, -20, 80, 25),
+        pinchF: optNum(f.pinchF, 50, 260), pinchR: optNum(f.pinchR, 50, 260)
+      };
     };
+    v.fitment = normFit(v.fitment);
+    v.fitmentPresets = (Array.isArray(v.fitmentPresets) ? v.fitmentPresets : [])
+      .filter(p => p && typeof p === 'object' && String(p.name || '').trim())
+      .slice(0, 12)
+      .map(p => ({ id: safeId(p.id), name: String(p.name).trim().slice(0, 40), fit: normFit(p.fit) }));
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
     for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; r.guide = /^https?:\/\//i.test(r.guide || '') ? String(r.guide) : ''; }
     v.checks = v.checks.filter(c => c && typeof c === 'object').map(c => ({ id: safeId(c.id), text: String(c.text || ''), done: !!c.done })).filter(c => c.text);
@@ -692,33 +702,162 @@ function brakesView(v) {
     <label class="mu">Last changed<input type="date" value="${esc(b.fluid.date)}" onchange="saveFluid('date',this.value)"></label></div></div>`;
 }
 // ---- Phase 1 fitment visualizer (experimental, opt-in) ----
-const FITMENT_ASSETS = ['body-miata.jpg', 'body-gti.jpg', 'body-sonic.jpg', 'wheel-6spoke-bronze.webp', 'wheel-split5-bronze.webp'];
+const FITMENT_ASSETS = ['body-miata.webp', 'mask-miata.webp', 'body-gti.webp', 'mask-gti.webp', 'body-sonic.webp', 'mask-sonic.webp', 'wheel-6spoke-bronze.webp', 'wheel-split5-bronze.webp'];
 function warmFitmentAssets() {
   if (typeof caches === 'undefined' || !location.protocol.startsWith('http')) return;
-  caches.open('garagelog-v4').then(c => Promise.allSettled(FITMENT_ASSETS.map(f => c.add(f)))).catch(() => {});
+  caches.open('garagelog-v5').then(c => Promise.allSettled(FITMENT_ASSETS.map(f => c.add(f)))).catch(() => {});
 }
+let fitCompareStock = false;
 function setExperimental(on) { db.experimental = on; saveLocal(); if (on) warmFitmentAssets(); render(); }
-function saveFit(field, val) { const f = veh().fitment; f[field] = isNaN(+val) || ['profile','style','finish','caliper','body'].includes(field) ? val : +val; save(); render(); }
+function toggleFitCompare() { fitCompareStock = !fitCompareStock; render(); }
+function saveFit(field, val) {
+  fitCompareStock = false;
+  const f = veh().fitment;
+  if (field === 'pinchF' || field === 'pinchR') {
+    f[field] = val === '' || val == null || isNaN(+val) ? null : Math.max(50, Math.min(260, +val));
+  } else {
+    f[field] = isNaN(+val) || ['profile', 'style', 'wheelMode', 'finish', 'caliper', 'body'].includes(field) ? val : +val;
+  }
+  save(); render();
+}
+function saveFitPreset() {
+  const v = veh(); if (!v) return;
+  const name = prompt('Setup name (e.g. "15x8 +35 summer"):');
+  if (!name || !name.trim()) return;
+  v.fitmentPresets = (v.fitmentPresets || []).slice(0, 11);
+  v.fitmentPresets.push({ id: uid(), name: name.trim().slice(0, 40), fit: { ...v.fitment } });
+  save(); render();
+}
+function loadFitPreset(id) {
+  const v = veh(), p = (v?.fitmentPresets || []).find(x => x.id === id);
+  if (!p) return;
+  fitCompareStock = false;
+  v.fitment = { ...v.fitment, ...p.fit };
+  save(); render();
+}
+function delFitPreset(id) {
+  const v = veh(); if (!v) return;
+  v.fitmentPresets = (v.fitmentPresets || []).filter(x => x.id !== id);
+  save(); render();
+}
+function shadeHex(hex, amt) {
+  const h = (hex || '#b08d57').replace('#', '');
+  const n = parseInt(h.length === 6 ? h : 'b08d57', 16);
+  const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
+  const r = clamp(((n >> 16) & 255) + amt), g = clamp(((n >> 8) & 255) + amt), b = clamp((n & 255) + amt);
+  return '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
+}
+function buildWheelSvg(f, opts = {}) {
+  const id = opts.id || 'w', axle = opts.axle || 'front';
+  const lug = opts.lug || 5;
+  const rotorMm = opts.rotorMm || (axle === 'front' ? 280 : 250);
+  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const rimMm = f.dia * 25.4;
+  const rimR = Math.max(42, Math.min(88, (rimMm / tireDiaMm) * 100));
+  const rotorR = Math.max(rimR * 0.44, Math.min(rimR * 0.84, (rotorMm / rimMm) * rimR));
+  const hubR = rimR * 0.24;
+  const finHi = shadeHex(f.finish, 46), finLo = shadeHex(f.finish, -48);
+  const calHi = shadeHex(f.caliper, 38), calLo = shadeHex(f.caliper, -42);
+  // Front caliper sits on trailing (left) side; rear caliper sits on leading (right) side.
+  const calAngle = axle === 'front' ? 180 : 0;
+  const calOuter = rotorR * 1.04, calInner = rotorR * 0.62;
+  const polar = (r, deg) => [100 + Math.cos(deg * Math.PI / 180) * r, 100 + Math.sin(deg * Math.PI / 180) * r];
+  const [c1x, c1y] = polar(calOuter, calAngle - 27), [c2x, c2y] = polar(calOuter, calAngle + 27);
+  const [c3x, c3y] = polar(calInner, calAngle + 23), [c4x, c4y] = polar(calInner, calAngle - 23);
+  const calPath = `M${c1x.toFixed(1)},${c1y.toFixed(1)} A${calOuter.toFixed(1)},${calOuter.toFixed(1)} 0 0 1 ${c2x.toFixed(1)},${c2y.toFixed(1)} L${c3x.toFixed(1)},${c3y.toFixed(1)} A${calInner.toFixed(1)},${calInner.toFixed(1)} 0 0 0 ${c4x.toFixed(1)},${c4y.toFixed(1)} Z`;
+
+  // Spokes by style family
+  let spokes = '';
+  const spokeCount = { five: 5, six: 6, split5: 5, mesh: 10, multi: 10, dish: 0 }[f.style] ?? 6;
+  if (f.style === 'dish') {
+    const holes = [0, 72, 144, 216, 288].map(d => {
+      const [hx, hy] = polar(rimR * 0.56, d - 90);
+      return `<circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="${(rimR * 0.14).toFixed(1)}" fill="#0d1014" stroke="${finLo}" stroke-width="1.5"/>`;
+    }).join('');
+    spokes = `<circle cx="100" cy="100" r="${(rimR * 0.90).toFixed(1)}" fill="url(#${id}-fin)" stroke="${finLo}" stroke-width="1.5"/>${holes}`;
+  } else if (f.style === 'split5') {
+    for (let i = 0; i < 5; i++) {
+      const base = i * 72 - 90;
+      for (const side of [-1, 1]) {
+        const [x1, y1] = polar(hubR * 0.95, base + side * 6);
+        const [x2, y2] = polar(rimR * 0.92, base + side * 14);
+        spokes += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="url(#${id}-fin)" stroke-width="${(rimR * 0.095).toFixed(1)}" stroke-linecap="round"/>`;
+      }
+    }
+  } else if (f.style === 'mesh') {
+    for (let i = 0; i < 10; i++) {
+      const base = i * 36 - 90;
+      const [x1, y1] = polar(hubR * 0.9, base);
+      const [x2, y2] = polar(rimR * 0.92, base + 12);
+      const [x3, y3] = polar(rimR * 0.92, base - 12);
+      spokes += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="url(#${id}-fin)" stroke-width="${(rimR * 0.052).toFixed(1)}" stroke-linecap="round"/>
+        <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x3.toFixed(1)}" y2="${y3.toFixed(1)}" stroke="url(#${id}-fin)" stroke-width="${(rimR * 0.052).toFixed(1)}" stroke-linecap="round"/>`;
+    }
+  } else {
+    const wIn = f.style === 'multi' ? rimR * 0.055 : f.style === 'five' ? rimR * 0.145 : rimR * 0.125;
+    const wOut = f.style === 'multi' ? rimR * 0.045 : wIn * 0.82;
+    for (let i = 0; i < spokeCount; i++) {
+      const ang = i * (360 / spokeCount) - 90;
+      const perp = (ang + 90) * Math.PI / 180;
+      const [ix, iy] = polar(hubR * 0.85, ang), [ox, oy] = polar(rimR * 0.93, ang);
+      const dx1 = Math.cos(perp) * wIn, dy1 = Math.sin(perp) * wIn;
+      const dx2 = Math.cos(perp) * wOut, dy2 = Math.sin(perp) * wOut;
+      spokes += `<polygon points="${(ix-dx1).toFixed(1)},${(iy-dy1).toFixed(1)} ${(ix+dx1).toFixed(1)},${(iy+dy1).toFixed(1)} ${(ox+dx2).toFixed(1)},${(oy+dy2).toFixed(1)} ${(ox-dx2).toFixed(1)},${(oy-dy2).toFixed(1)}" fill="url(#${id}-fin)" stroke="${finLo}" stroke-width="0.7"/>`;
+    }
+  }
+
+  // Lug nuts (accurate 4-lug or 5-lug pattern)
+  let lugs = '';
+  for (let i = 0; i < lug; i++) {
+    const [lx, ly] = polar(hubR * 0.62, i * (360 / lug) - 90);
+    lugs += `<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="${(hubR * 0.16).toFixed(1)}" fill="#0b0d10"/>
+      <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="${(hubR * 0.10).toFixed(1)}" fill="#8d96a3"/>`;
+  }
+
+  // Subtle drilled rotor slots
+  let rotorSlots = '';
+  for (let i = 0; i < 6; i++) {
+    const [s1x, s1y] = polar(rotorR * 0.56, i * 60 + 20), [s2x, s2y] = polar(rotorR * 0.90, i * 60 + 34);
+    rotorSlots += `<line x1="${s1x.toFixed(1)}" y1="${s1y.toFixed(1)}" x2="${s2x.toFixed(1)}" y2="${s2y.toFixed(1)}" stroke="rgba(25,30,36,.45)" stroke-width="1.2"/>`;
+  }
+
+  const swMid = (100 + rimR) / 2;
+  return `<svg viewBox="0 0 200 200" style="width:100%;height:100%;display:block" aria-hidden="true">
+    <defs>
+      <radialGradient id="${id}-tire" cx="50%" cy="46%" r="54%">
+        <stop offset="0%" stop-color="#14181e"/><stop offset="${Math.max(40, rimR - 2).toFixed(0)}%" stop-color="#0b0d10"/>
+        <stop offset="${Math.min(92, swMid).toFixed(0)}%" stop-color="#20252d"/><stop offset="96%" stop-color="#13161b"/><stop offset="100%" stop-color="#080a0c"/>
+      </radialGradient>
+      <radialGradient id="${id}-rot" cx="42%" cy="38%" r="65%">
+        <stop offset="0%" stop-color="#b8c0ca"/><stop offset="55%" stop-color="#7c8591"/><stop offset="100%" stop-color="#4c535d"/>
+      </radialGradient>
+      <linearGradient id="${id}-fin" x1="15%" y1="10%" x2="85%" y2="90%">
+        <stop offset="0%" stop-color="${finHi}"/><stop offset="48%" stop-color="${f.finish}"/><stop offset="100%" stop-color="${finLo}"/>
+      </linearGradient>
+      <linearGradient id="${id}-cal" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${calHi}"/><stop offset="55%" stop-color="${f.caliper}"/><stop offset="100%" stop-color="${calLo}"/>
+      </linearGradient>
+    </defs>
+    <circle cx="100" cy="100" r="99" fill="url(#${id}-tire)"/>
+    <circle cx="100" cy="100" r="${swMid.toFixed(1)}" fill="none" stroke="rgba(255,255,255,.05)" stroke-width="1.2"/>
+    <circle cx="100" cy="100" r="98" fill="none" stroke="rgba(255,255,255,.09)" stroke-width="1.2"/>
+    <circle cx="100" cy="100" r="${rimR.toFixed(1)}" fill="#0b0d11"/>
+    <circle cx="100" cy="100" r="${rotorR.toFixed(1)}" fill="url(#${id}-rot)" stroke="#3e454e" stroke-width="1"/>
+    ${rotorSlots}
+    <circle cx="100" cy="100" r="${(rotorR * 0.44).toFixed(1)}" fill="#252a32" stroke="#181c22" stroke-width="1"/>
+    <path d="${calPath}" fill="url(#${id}-cal)" stroke="rgba(0,0,0,.45)" stroke-width="1"/>
+    ${spokes}
+    <circle cx="100" cy="100" r="${(rimR * 0.94).toFixed(1)}" fill="none" stroke="${finLo}" stroke-width="${(rimR * 0.05).toFixed(1)}" opacity=".75"/>
+    <circle cx="100" cy="100" r="${rimR.toFixed(1)}" fill="none" stroke="url(#${id}-fin)" stroke-width="${(rimR * 0.065).toFixed(1)}"/>
+    <circle cx="100" cy="100" r="${hubR.toFixed(1)}" fill="url(#${id}-fin)" stroke="${finLo}" stroke-width="1.2"/>
+    ${lugs}
+    <circle cx="100" cy="100" r="${(hubR * 0.34).toFixed(1)}" fill="#16191f" stroke="${finHi}" stroke-width="1"/>
+  </svg>`;
+}
 function wheelSvg(cx, cy, f, scale) {
   const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
-  const R = tireDiaMm / 2 * scale, rimR = f.dia * 25.4 / 2 * scale;
-  const spokes = { five: 5, split5: 10, mesh: 12, multi: 7, dish: 0 }[f.style];
-  let sp = '';
-  for (let i = 0; i < spokes; i++) {
-    const pair = f.style === 'split5' ? (i % 2 ? 7 : -7) : 0;
-    const a = (i * 360 / spokes + pair) * Math.PI / 180;
-    const wdt = f.style === 'mesh' ? 2.2 : 5;
-    sp += `<line x1="${cx + Math.cos(a) * rimR * 0.18}" y1="${cy + Math.sin(a) * rimR * 0.18}" x2="${cx + Math.cos(a) * rimR * 0.92}" y2="${cy + Math.sin(a) * rimR * 0.92}" stroke="${f.finish}" stroke-width="${wdt}" stroke-linecap="round"/>`;
-  }
-  if (f.style === 'dish') sp = `<circle cx="${cx}" cy="${cy}" r="${rimR * 0.94}" fill="${f.finish}"/>` +
-    [0, 72, 144, 216, 288].map(d => { const a = d * Math.PI / 180; return `<circle cx="${cx + Math.cos(a) * rimR * 0.55}" cy="${cy + Math.sin(a) * rimR * 0.55}" r="${rimR * 0.16}" fill="#14171c"/>`; }).join('');
-  return `<circle cx="${cx}" cy="${cy}" r="${R}" fill="#101216"/>
-    <circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#262b33" stroke-width="2"/>
-    <circle cx="${cx}" cy="${cy}" r="${rimR}" fill="#1a1e24"/>
-    <path d="M ${cx + rimR * 0.62} ${cy - rimR * 0.55} A ${rimR * 0.82} ${rimR * 0.82} 0 0 1 ${cx + rimR * 0.62} ${cy + rimR * 0.55} L ${cx + rimR * 0.34} ${cy + rimR * 0.42} A ${rimR * 0.55} ${rimR * 0.55} 0 0 0 ${cx + rimR * 0.34} ${cy - rimR * 0.42} Z" fill="${f.caliper}"/>
-    ${sp}
-    <circle cx="${cx}" cy="${cy}" r="${rimR}" fill="none" stroke="${f.finish}" stroke-width="3"/>
-    <circle cx="${cx}" cy="${cy}" r="${rimR * 0.16}" fill="${f.finish}"/>`;
+  const R = tireDiaMm / 2 * scale;
+  return `<g transform="translate(${(cx - R).toFixed(1)},${(cy - R).toFixed(1)}) scale(${(R / 100).toFixed(4)})">${buildWheelSvg(f, { id: 'fb-' + Math.round(cx) })}</g>`;
 }
 const FACTORY_COLORS = [
   { match: v => is2001Miata(v), label: '2001 MX-5 factory colors', colors: [['Classic Red', '#a6192e'], ['Brilliant Black', '#0d0d0f'], ['Sunlight Silver', '#c8ccd2'], ['Emerald Mica', '#14453d'], ['Sapphire Blue', '#1d3a6e'], ['Crystal Blue', '#7fa8c9'], ['Midnight Blue', '#101d33'], ['Vivid Yellow', '#f2c500']] },
@@ -750,38 +889,85 @@ function samplePhotoColor() {
   };
   img.src = v.photo;
 }
+// Arch centers & wheel scale measured directly from the 1100x622 studio cutouts.
 const BODY_ASSETS = [
-  { match: v => is2001Miata(v), file: 'body-miata.jpg', rear: 22.8, front: 80.5, cy: 63.2, dia: 13.8, stockDia: 586, len: 3945, stockW: 6, stockET: 40 },
-  { match: v => canConfirm2023Gti(v), file: 'body-gti.jpg', rear: 22.5, front: 84.5, cy: 66, dia: 14.6, stockDia: 660, len: 4260, stockW: 7.5, stockET: 51 },
-  { match: v => is2013SonicModel(v), file: 'body-sonic.jpg', rear: 20.5, front: 82.5, cy: 68, dia: 14.1, stockDia: 620, len: 4039, stockW: 6, stockET: 39 }
+  { match: v => is2001Miata(v), file: 'body-miata.webp', mask: 'mask-miata.webp', baseColor: '#f4f4f4',
+    rear: 21.14, front: 80.36, cy: 63.92, dia: 14.11, stockDia: 586, len: 3945,
+    stockW: 6, stockET: 40, stockTireW: 195, stockTireA: 50, stockWheelDia: 15,
+    lug: 4, frontRotorMm: 255, rearRotorMm: 251, stockPinchMm: 140 },
+  { match: v => canConfirm2023Gti(v), file: 'body-gti.webp', mask: 'mask-gti.webp', baseColor: '#8b9299',
+    rear: 21.14, front: 78.55, cy: 66.88, dia: 13.50, stockDia: 637, len: 4287,
+    stockW: 7.5, stockET: 51, stockTireW: 225, stockTireA: 40, stockWheelDia: 18,
+    lug: 5, frontRotorMm: 340, rearRotorMm: 310, stockPinchMm: 145 },
+  { match: v => is2013SonicModel(v), file: 'body-sonic.webp', mask: 'mask-sonic.webp', baseColor: '#c9ced4',
+    rear: 20.18, front: 77.95, cy: 67.85, dia: 13.85, stockDia: 634, len: 4039,
+    stockW: 6, stockET: 39, stockTireW: 195, stockTireA: 65, stockWheelDia: 15,
+    lug: 5, frontRotorMm: 276, rearRotorMm: 230, stockPinchMm: 155 }
 ];
 const PROFILE_SPECS = {
-  coupe: { len: 3945, hgt: 1225, wb: 2265, frontOver: 830, stockW: 6, stockET: 40 },
-  hatch: { len: 4260, hgt: 1475, wb: 2630, frontOver: 860, stockW: 7.5, stockET: 50 },
-  sedan: { len: 4520, hgt: 1460, wb: 2700, frontOver: 920, stockW: 7, stockET: 45 }
+  coupe: { len: 3945, hgt: 1225, wb: 2265, frontOver: 830, stockDia: 586, stockW: 6, stockET: 40, stockTireW: 195, stockTireA: 50, stockWheelDia: 15, lug: 4, frontRotorMm: 255, rearRotorMm: 251, stockPinchMm: 140 },
+  hatch: { len: 4287, hgt: 1475, wb: 2630, frontOver: 860, stockDia: 637, stockW: 7.5, stockET: 50, stockTireW: 225, stockTireA: 40, stockWheelDia: 18, lug: 5, frontRotorMm: 340, rearRotorMm: 310, stockPinchMm: 145 },
+  sedan: { len: 4520, hgt: 1460, wb: 2700, frontOver: 920, stockDia: 650, stockW: 7, stockET: 45, stockTireW: 215, stockTireA: 55, stockWheelDia: 17, lug: 5, frontRotorMm: 300, rearRotorMm: 270, stockPinchMm: 150 }
 };
 const wheelAssetFor = f => f.style === 'split5' ? 'wheel-split5-bronze.webp' : 'wheel-6spoke-bronze.webp';
+function stockFitFor(v, f) {
+  const base = BODY_ASSETS.find(x => x.match(v)) || PROFILE_SPECS[f.profile] || PROFILE_SPECS.coupe;
+  return { ...f, dia: base.stockWheelDia, width: base.stockW, offset: base.stockET, tireW: base.stockTireW, tireA: base.stockTireA, drop: 0, pinchF: null, pinchR: null, body: '' };
+}
 function fitMetrics(v, f) {
   const a = BODY_ASSETS.find(x => x.match(v));
   const base = a || PROFILE_SPECS[f.profile] || PROFILE_SPECS.coupe;
   const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const sidewallMm = f.tireW * f.tireA / 100;
+  const speedoPct = ((tireDiaMm - base.stockDia) / base.stockDia) * 100;
   const poke = Math.round((f.width * 25.4 / 2 - f.offset) - (base.stockW * 25.4 / 2 - base.stockET));
-  return { a, tireDiaMm, poke };
+  const inner = Math.round((base.stockW * 25.4 / 2 + base.stockET) - (f.width * 25.4 / 2 + f.offset));
+  const dropF = f.pinchF != null ? base.stockPinchMm - f.pinchF : f.drop;
+  const dropR = f.pinchR != null ? base.stockPinchMm - f.pinchR : f.drop;
+  const dropAvg = (dropF + dropR) / 2;
+  const wbMm = a ? ((a.front - a.rear) / 100) * a.len : base.wb;
+  const rakeDeg = Math.max(-3, Math.min(3, Math.atan2(dropF - dropR, wbMm) * 180 / Math.PI));
+  const archGapDelta = Math.round(-dropAvg - (tireDiaMm - base.stockDia) / 2);
+  return { a, base, tireDiaMm, sidewallMm, speedoPct, poke, inner, dropF, dropR, dropAvg, rakeDeg, archGapDelta };
 }
-function fitReadoutText(f, tireDiaMm, poke) {
-  return `${f.dia}x${f.width} ET${f.offset} · ${f.tireW}/${f.tireA}R${f.dia} · overall Ø ${Math.round(tireDiaMm)} mm · drop ${f.drop} mm · poke vs stock ≈ ${poke >= 0 ? '+' : ''}${poke} mm`;
+function fitReadoutText(f, m) {
+  const sp = `${m.speedoPct >= 0 ? '+' : ''}${m.speedoPct.toFixed(1)}%`;
+  const dr = m.dropF !== m.dropR ? `drop F ${Math.round(m.dropF)} / R ${Math.round(m.dropR)} mm` : `drop ${Math.round(m.dropAvg)} mm`;
+  return `${f.dia}x${f.width} ET${f.offset} · ${f.tireW}/${f.tireA}R${f.dia} (sidewall ${Math.round(m.sidewallMm)} mm, overall Ø ${Math.round(m.tireDiaMm)} mm, speedo ${sp}) · ${dr} · poke ${m.poke >= 0 ? '+' : ''}${m.poke} mm · inner ${m.inner >= 0 ? '+' : ''}${m.inner} mm · arch gap ${m.archGapDelta >= 0 ? '+' : ''}${m.archGapDelta} mm`;
 }
-function fitmentStage(v, f, tireDiaMm) {
-  const a = BODY_ASSETS.find(x => x.match(v));
+function stageGeometry(a, m) {
+  const aspect = 1100 / 622;
+  const wPct = a.dia * m.tireDiaMm / a.stockDia;
+  const wH = wPct * aspect;
+  const groundY = a.cy + (a.dia * aspect) / 2;
+  const wheelTop = groundY - wH;
+  const bodyShiftMm = m.dropAvg - (m.tireDiaMm - a.stockDia) / 2;
+  const bodyShiftPct = bodyShiftMm * (a.dia / a.stockDia) * aspect;
+  return { wPct, wH, groundY, wheelTop, bodyShiftPct };
+}
+function fitmentStage(v, f, m) {
+  const a = m.a;
   if (!a) return null;
-  const wPct = a.dia * tireDiaMm / a.stockDia;
-  const dropPct = f.drop / a.len * 100 * (1100 / 622);
+  const g = stageGeometry(a, m);
   const wSrc = wheelAssetFor(f);
-  const wheel = (id, cx) => `<img id="${id}" src="${wSrc}" alt="" style="position:absolute;width:${wPct}%;left:${cx - wPct / 2}%;top:${a.cy - wPct * 1100 / 622 / 2}%;border-radius:50%">`;
-  return `<div style="position:relative;aspect-ratio:1100/622;background:#0d0f12;border-radius:12px;overflow:hidden">
-    <img id="fit-body" src="${a.file}" alt="${esc(v.name)} side profile" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:translateY(${dropPct}%)">
-    ${wheel('fit-wr', a.rear)}${wheel('fit-wf', a.front)}</div>
-    <div class="mu">Generated body asset + wheel asset, composited at true scale.</div>`;
+  const wheelNode = (id, cx, axle) => {
+    const pos = `position:absolute;width:${g.wPct.toFixed(3)}%;aspect-ratio:1/1;left:${(cx - g.wPct / 2).toFixed(3)}%;top:${g.wheelTop.toFixed(3)}%`;
+    if (f.wheelMode === 'photo') {
+      return `<div id="${id}" style="${pos}"><img src="${wSrc}" alt="" style="width:100%;height:100%;display:block;border-radius:50%"></div>`;
+    }
+    return `<div id="${id}" style="${pos}">${buildWheelSvg(f, { id, axle, lug: a.lug, rotorMm: axle === 'front' ? a.frontRotorMm : a.rearRotorMm })}</div>`;
+  };
+  const showPaint = f.body && f.body.toLowerCase() !== a.baseColor.toLowerCase();
+  const floorTop = Math.max(0, g.groundY - 2).toFixed(2);
+  return `<div style="position:relative;aspect-ratio:1100/622;background:radial-gradient(ellipse at 50% 45%,#1a1e25,#0b0d10 75%);border-radius:12px;overflow:hidden">
+    <div style="position:absolute;left:0;right:0;top:${floorTop}%;bottom:0;background:linear-gradient(180deg,#161a21,#0b0d10)"></div>
+    <div style="position:absolute;left:10%;right:10%;top:${(g.groundY - 1.5).toFixed(2)}%;height:5%;border-radius:50%;background:radial-gradient(ellipse,rgba(0,0,0,.85),transparent 72%)"></div>
+    ${wheelNode('fit-wr', a.rear, 'rear')}${wheelNode('fit-wf', a.front, 'front')}
+    <div id="fit-body" style="position:absolute;inset:0;isolation:isolate;transform:translateY(${g.bodyShiftPct.toFixed(3)}%) rotate(${m.rakeDeg.toFixed(2)}deg);transform-origin:50% 65%;pointer-events:none">
+      <img src="${a.file}" alt="${esc(v.name)} side profile" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">
+      <div id="fit-paint" style="position:absolute;inset:0;background:${showPaint ? f.body : 'transparent'};mix-blend-mode:multiply;opacity:${showPaint ? 0.92 : 0};-webkit-mask-image:url(${a.mask});mask-image:url(${a.mask});-webkit-mask-size:100% 100%;mask-size:100% 100%"></div>
+    </div>
+    ${fitCompareStock ? '<div style="position:absolute;top:8px;left:10px;background:rgba(10,12,15,.78);border:1px solid var(--line);border-radius:99px;padding:3px 10px;font-size:12px;font-weight:700">Stock reference</div>' : ''}</div>`;
 }
 function fitSvgMarkup(f, tireDiaMm) {
   const P = PROFILE_SPECS[f.profile] || PROFILE_SPECS.coupe;
@@ -793,7 +979,6 @@ function fitSvgMarkup(f, tireDiaMm) {
   const roofY = ground - P.hgt * scale + dropPx, sillY = ground - 130 * scale + dropPx;
   const L = x0, Rt = x0 + P.len * scale;
   const shapes = {
-    // NB Miata-ish: long low hood, cabin set back, short deck
     coupe: {
       body: `M${L + 6},${sillY - 26} C${L + 30},${sillY - 52} ${L + 90},${sillY - 66} ${rearX + 40},${sillY - 74}
         C${rearX + 120},${roofY + 34} ${frontX - 150},${roofY + 6} ${frontX - 60},${roofY + 10}
@@ -823,7 +1008,7 @@ function fitSvgMarkup(f, tireDiaMm) {
   return `<svg viewBox="0 0 800 280" style="width:100%;background:radial-gradient(ellipse at 50% 85%,#1c2129,#0d0f12);border-radius:12px">
     <ellipse cx="400" cy="${ground + 4}" rx="350" ry="10" fill="#000" opacity=".55"/>
     <line x1="10" y1="${ground}" x2="790" y2="${ground}" stroke="#333a44" stroke-width="2"/>
-    <path d="${bodyPath}" fill="${f.body}" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/>
+    <path d="${bodyPath}" fill="${f.body || '#3a4149'}" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/>
     <path d="${shapes.glass}" fill="#10141a" opacity=".92"/>
     <path d="M${(rearX + frontX) / 2 + 30},${sillY - 74} L${(rearX + frontX) / 2 + 26},${sillY - 6}" stroke="rgba(0,0,0,.35)" stroke-width="2"/>
     <ellipse cx="${Rt - 26}" cy="${sillY - 48}" rx="17" ry="6" fill="#f5e9c8" opacity=".9" transform="rotate(-14 ${Rt - 26} ${sillY - 48})"/>
@@ -833,56 +1018,73 @@ function fitSvgMarkup(f, tireDiaMm) {
 }
 function previewFit(field, val, unit = '') {
   const v = veh(); if (!v) return;
+  fitCompareStock = false;
   const f = v.fitment;
-  f[field] = isNaN(+val) || ['profile', 'style', 'finish', 'caliper', 'body'].includes(field) ? val : +val;
+  f[field] = isNaN(+val) || ['profile', 'style', 'wheelMode', 'finish', 'caliper', 'body'].includes(field) ? val : +val;
+  if (field === 'drop') { f.pinchF = null; f.pinchR = null; }
   const valEl = $('#fit-val-' + field);
   if (valEl) valEl.textContent = f[field] + unit;
-  const { a, tireDiaMm, poke } = fitMetrics(v, f);
+  const m = fitMetrics(v, f);
   const ro = $('#fit-readout');
-  if (ro) ro.textContent = fitReadoutText(f, tireDiaMm, poke);
-  if (a) {
-    const wPct = a.dia * tireDiaMm / a.stockDia;
-    const dropPct = f.drop / a.len * 100 * (1100 / 622);
+  if (ro) ro.textContent = fitReadoutText(f, m);
+  if (m.a) {
+    const a = m.a, g = stageGeometry(a, m);
     const body = $('#fit-body'), wr = $('#fit-wr'), wf = $('#fit-wf');
-    if (body && body.style) body.style.transform = `translateY(${dropPct}%)`;
-    const posWheel = (el, cx) => {
-      if (!el || !el.style) return;
-      el.style.width = wPct + '%';
-      el.style.left = (cx - wPct / 2) + '%';
-      el.style.top = (a.cy - wPct * 1100 / 622 / 2) + '%';
+    if (body && body.style) body.style.transform = `translateY(${g.bodyShiftPct.toFixed(3)}%) rotate(${m.rakeDeg.toFixed(2)}deg)`;
+    const posWheel = (el, cx, axle) => {
+      if (!el) return;
+      if (el.style) {
+        el.style.width = g.wPct.toFixed(3) + '%';
+        el.style.left = (cx - g.wPct / 2).toFixed(3) + '%';
+        el.style.top = g.wheelTop.toFixed(3) + '%';
+      }
+      if (f.wheelMode !== 'photo' && ['dia', 'tireW', 'tireA'].includes(field) && 'innerHTML' in el) {
+        el.innerHTML = buildWheelSvg(f, { id: el.id || axle, axle, lug: a.lug, rotorMm: axle === 'front' ? a.frontRotorMm : a.rearRotorMm });
+      }
     };
-    posWheel(wr, a.rear);
-    posWheel(wf, a.front);
+    posWheel(wr, a.rear, 'rear');
+    posWheel(wf, a.front, 'front');
   } else {
     const wrap = $('#fit-svg-wrap');
-    if (wrap) wrap.innerHTML = fitSvgMarkup(f, tireDiaMm);
+    if (wrap) wrap.innerHTML = fitSvgMarkup(f, m.tireDiaMm);
   }
 }
 function commitFit(field, val, unit = '') { previewFit(field, val, unit); save(); }
 function fitmentView(v) {
   const f = v.fitment;
-  const { tireDiaMm, poke } = fitMetrics(v, f);
+  const shown = fitCompareStock ? stockFitFor(v, f) : f;
+  const m = fitMetrics(v, shown);
   const slider = (label, field, min, max, step, unit) => `<label class="mu">${label}: <b id="fit-val-${field}">${f[field]}${unit}</b>
     <input type="range" min="${min}" max="${max}" step="${step}" value="${f[field]}" oninput="previewFit('${field}',this.value,'${unit}')" onchange="commitFit('${field}',this.value,'${unit}')"></label>`;
   const colors = (field, list) => `<div class="row"><span class="mu">${field === 'caliper' ? 'Caliper' : field === 'body' ? 'Body' : 'Wheel finish'}</span><span>${list.map(c =>
     `<button onclick="saveFit('${field}','${c}')" style="background:${c};width:26px;height:26px;border-radius:50%;padding:0;margin-left:4px;${f[field] === c ? 'outline:2px solid var(--tx)' : ''}" aria-label="${field} ${c}"></button>`).join('')}</span></div>`;
-  const stage = fitmentStage(v, f, tireDiaMm);
-  return `<div class="card"><h2 style="margin:0">Fitment — ${esc(v.name)}</h2>
-    ${stage || `<div id="fit-svg-wrap">${fitSvgMarkup(f, tireDiaMm)}</div>`}
-    <div id="fit-readout" class="mu">${fitReadoutText(f, tireDiaMm, poke)}</div>
-    <div class="chips">${['coupe', 'hatch', 'sedan'].map(p => `<button class="chip ${f.profile === p ? 'on' : ''}" onclick="saveFit('profile','${p}')">${p}</button>`).join('')}
-    ${[['five', '5-spoke'], ['split5', 'Split-5'], ['mesh', 'Mesh'], ['multi', 'Multi'], ['dish', 'Dish']].map(([s2, l]) =>
-      `<button class="chip ${f.style === s2 ? 'on' : ''}" onclick="saveFit('style','${s2}')">${l}</button>`).join('')}</div>
+  const stage = fitmentStage(v, shown, m);
+  const presets = v.fitmentPresets || [];
+  return `<div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Fitment — ${esc(v.name)}</h2>
+    <button class="sec" onclick="toggleFitCompare()">${fitCompareStock ? 'Show setup' : 'Compare stock'}</button></div>
+    ${stage || `<div id="fit-svg-wrap">${fitSvgMarkup(shown, m.tireDiaMm)}</div>`}
+    <div id="fit-readout" class="mu" style="margin:8px 0">${fitReadoutText(shown, m)}</div>
+    <div class="chips">
+      ${!m.a ? ['coupe', 'hatch', 'sedan'].map(p => `<button class="chip ${f.profile === p ? 'on' : ''}" onclick="saveFit('profile','${p}')">${p}</button>`).join('') : ''}
+      ${[['five', '5-spoke'], ['six', '6-spoke'], ['split5', 'Split-5'], ['mesh', 'Mesh'], ['multi', 'Multi'], ['dish', 'Dish']].map(([s2, l]) =>
+        `<button class="chip ${f.style === s2 ? 'on' : ''}" onclick="saveFit('style','${s2}')">${l}</button>`).join('')}
+      ${m.a ? `<button class="chip ${f.wheelMode === 'photo' ? 'on' : ''}" onclick="saveFit('wheelMode','${f.wheelMode === 'photo' ? 'proc' : 'photo'}')">${f.wheelMode === 'photo' ? 'Photo wheel' : 'Parametric wheel'}</button>` : ''}</div>
     ${colors('finish', ['#b08d57', '#c0c6ce', '#15181d', '#4a5058', '#f2f2f2', '#7a1f2b'])}
     ${colors('caliper', ['#d7263d', '#f5c518', '#1f6fd7', '#2ea36b', '#e8e8e8', '#15181d', '#e86a17', '#7b2d8b'])}
     ${colors('body', ['#3a4149', '#15181d', '#e8e8e8', '#7a1f2b', '#1f3a6e', '#2e4a3a', '#c8ccd2'])}
-    ${v.photo ? '<button class="sec" onclick="samplePhotoColor()">Sample body color from hero photo</button>' : '<div class="mu">Add a hero photo on Home to sample its body color.</div>'}
+    <div class="row" style="margin:6px 0"><span>${m.a ? `<button class="sec" onclick="saveFit('body','')">Stock paint</button> ` : ''}${v.photo ? '<button class="sec" onclick="samplePhotoColor()">Sample from hero photo</button>' : ''}</span></div>
     ${(() => { const pal = FACTORY_COLORS.find(x => x.match(v)); return pal ? `<div class="mu">${pal.label}:</div><div class="chips">${pal.colors.map(([n, c]) =>
       `<button class="chip ${f.body === c ? 'on' : ''}" onclick="saveFit('body','${c}')"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c};vertical-align:-2px"></span> ${n}</button>`).join('')}</div>` : ''; })()}
     ${slider('Wheel diameter', 'dia', 13, 22, 1, '″')}${slider('Wheel width', 'width', 5, 12, 0.5, '″')}
     ${slider('Offset', 'offset', -20, 70, 1, ' ET')}${slider('Tire width', 'tireW', 155, 355, 5, ' mm')}
     ${slider('Tire aspect', 'tireA', 25, 80, 5, '')}${slider('Drop', 'drop', -20, 80, 5, ' mm')}
-    <div class="mu">Experimental Phase 1: true-scale proportions, style-family wheel art. Brand-exact art comes later (see ROADMAP.md).</div></div>`;
+    <details style="margin-top:6px"><summary class="mu">Pinch-weld height (optional, stock ≈ ${m.base.stockPinchMm} mm)</summary>
+      <div class="grid"><label class="mu">Front pinch weld (mm)<input type="number" inputmode="numeric" min="50" max="260" placeholder="${m.base.stockPinchMm}" value="${f.pinchF ?? ''}" onchange="saveFit('pinchF',this.value)"></label>
+      <label class="mu">Rear pinch weld (mm)<input type="number" inputmode="numeric" min="50" max="260" placeholder="${m.base.stockPinchMm}" value="${f.pinchR ?? ''}" onchange="saveFit('pinchR',this.value)"></label></div>
+      <div class="mu">Overrides the Drop slider using your real measurement (supports front/rear rake). Clear to return to slider.</div></details>
+    <div class="row" style="margin-top:10px"><span class="mu">Saved setups</span><button class="sec" onclick="saveFitPreset()">+ Save setup</button></div>
+    ${presets.length ? `<div class="chips" style="margin-top:6px">${presets.map(p => `<span style="display:inline-flex;align-items:center;gap:2px"><button class="chip" onclick="loadFitPreset('${p.id}')">${esc(p.name)}</button><button class="del" onclick="delFitPreset('${p.id}')" aria-label="delete ${esc(p.name)}">✕</button></span>`).join('')}</div>` : ''}
+    <div class="mu" style="margin-top:6px">Calculated: diameter, sidewall, speedo %, poke, inner clearance, pinch-weld drop. Visual estimate: fender tuck, rotor/caliper appearance, paint tint.</div></div>`;
 }
 const views = {
   all() {

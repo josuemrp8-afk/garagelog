@@ -61,8 +61,8 @@ test('fitment asset paths point to existing repo-root files (no assets/ prefix)'
     vehicles: [{ id: 'm1', name: 'Miata', odo: 90000, info: { year: '2001', make: 'MAZDA', model: 'MX-5' }, logs: [], reminders: [], tires: [], checks: [] }]
   };
   const html = loadApp({ storeInit: { 'garagelog.db': JSON.stringify(db) } }).run("(pitSection = 'fitment', views.tires(veh()))");
-  assert.match(html, /src="body-miata\.jpg"/);
-  assert.match(html, /src="wheel-split5-bronze\.webp"/);
+  assert.match(html, /src="body-miata\.webp"/);
+  assert.match(html, /mask-miata\.webp/);
   assert.doesNotMatch(html, /src="assets\//);
 });
 
@@ -112,7 +112,7 @@ test('2013 Sonic 1.4T matches fitment body asset and colors, not 1.8L auto servi
   const sonic14 = { info: { year: '2013', make: 'CHEVROLET', model: 'Sonic', engine: '1.4L Turbo', trans: 'Manual' } };
   assert.equal(run(`is2013SonicModel(${JSON.stringify(sonic14)})`), true);
   assert.equal(run(`is2013Sonic(${JSON.stringify(sonic14)})`), false);
-  assert.equal(run(`BODY_ASSETS.find(x => x.match(${JSON.stringify(sonic14)}))?.file`), 'body-sonic.jpg');
+  assert.equal(run(`BODY_ASSETS.find(x => x.match(${JSON.stringify(sonic14)}))?.file`), 'body-sonic.webp');
   assert.ok(run(`FACTORY_COLORS.find(x => x.match(${JSON.stringify(sonic14)}))?.colors.length`) > 0);
 });
 
@@ -204,9 +204,9 @@ test('nextUpFor picks earliest due reminder for a single vehicle', () => {
   assert.equal(run('nextUpFor(veh()).r.name'), 'Coolant');
 });
 
-test('sw.js bumps cache to v4 with image caching and index.html has mobile-web-app-capable', () => {
+test('sw.js bumps cache to v5 with image caching and index.html has mobile-web-app-capable', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /garagelog-v4/);
+  assert.match(sw, /garagelog-v5/);
   assert.match(sw, /icon-maskable-512\.png/);
   assert.match(sw, /IMG_RE/);
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
