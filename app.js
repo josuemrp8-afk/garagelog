@@ -50,10 +50,14 @@ function is2001Miata(v) {
     /^(mx-?5(?: miata)?|miata)$/i.test((i.model || '').trim());
 }
 
+function is2013SonicModel(v) {
+  const i = v.info || {};
+  return String(i.year) === '2013' && /^chevrolet$/i.test((i.make || '').trim()) && /^sonic$/i.test((i.model || '').trim());
+}
+
 function is2013Sonic(v) {
   const i = v.info || {};
-  return String(i.year) === '2013' && /^chevrolet$/i.test((i.make || '').trim()) &&
-    /^sonic$/i.test((i.model || '').trim()) && /^1\.8\s*l\b/i.test((i.engine || '').trim()) &&
+  return is2013SonicModel(v) && /^1\.8\s*l\b/i.test((i.engine || '').trim()) &&
     /automatic/i.test(i.trans || '');
 }
 
@@ -159,7 +163,17 @@ function getMilestones(v) {
   return L;
 }
 
-let db = JSON.parse(localStorage.getItem(KEY) || 'null') || { vehicles: [], sel: null, tab: 'home' };
+function readJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+let db = readJson(KEY, null) || { vehicles: [], sel: null, tab: 'home' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -182,20 +196,38 @@ function formatMileage(input) {
   }
   input.setSelectionRange(caret, caret);
 }
-const saveLocal = () => localStorage.setItem(KEY, JSON.stringify(db));
+let storageWarned = false;
+function saveLocal() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(db));
+    storageWarned = false;
+    return true;
+  } catch {
+    if (!storageWarned) {
+      storageWarned = true;
+      toast('Could not save locally (storage full). Remove a large car photo or export a backup.');
+    }
+    return false;
+  }
+}
 // Per-vehicle sync: each vehicle carries v.ts, stamped here when its data changes,
 // so two devices editing different cars merge instead of overwriting each other.
+// Keep photo outside JSON.stringify in hot diffs (string === is O(1) when unchanged).
 let vehSnapshot = new Map();
-function snapshotVehicles() { vehSnapshot = new Map(db.vehicles.map(v => [v.id, JSON.stringify({ ...v, ts: 0 })])); }
+const vehicleCore = v => JSON.stringify({ ...v, ts: 0, photo: '' });
+function snapshotVehicles() { vehSnapshot = new Map(db.vehicles.map(v => [v.id, [vehicleCore(v), v.photo || '']])); }
 function stampChangedVehicles(now) {
-  for (const v of db.vehicles) if (vehSnapshot.get(v.id) !== JSON.stringify({ ...v, ts: 0 })) v.ts = now;
+  for (const v of db.vehicles) {
+    const prev = vehSnapshot.get(v.id);
+    if (!prev || prev[1] !== (v.photo || '') || prev[0] !== vehicleCore(v)) v.ts = now;
+  }
 }
-const save = () => { const now = Date.now(); stampChangedVehicles(now); db.ts = now; saveLocal(); snapshotVehicles(); scheduleCloud(); };
+const save = () => { const now = Date.now(); stampChangedVehicles(now); db.ts = now; const ok = saveLocal(); snapshotVehicles(); scheduleCloud(); return ok; };
 
 // Cloud backup: private GitHub Gist, written by the user's own token (stored only on this device).
 const CK = 'garagelog.cloud';
-const cloud = () => JSON.parse(localStorage.getItem(CK) || '{}');
-const setCloud = c => localStorage.setItem(CK, JSON.stringify(c));
+const cloud = () => readJson(CK, {});
+const setCloud = c => { try { localStorage.setItem(CK, JSON.stringify(c)); } catch {} };
 let cloudTimer;
 function scheduleCloud() {
   if (!cloud().token) return;
@@ -294,7 +326,7 @@ function normalizeDb(d) {
     for (const k of ['logs', 'reminders', 'tires', 'checks']) if (!Array.isArray(v[k])) v[k] = [];
     v.color = CAR_COLORS.includes(v.color) ? v.color : CAR_COLORS[0];
     v.notes = String(v.notes || ''); v.milesPerYear = Math.max(0, +v.milesPerYear || 0);
-    v.photo = /^data:image\/(jpeg|png|webp);base64,/.test(v.photo || '') && v.photo.length < 700000 ? v.photo : '';
+    v.photo = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v.photo || '') && v.photo.length < 700000 ? v.photo : '';
     const b = v.brakes && typeof v.brakes === 'object' ? v.brakes : {};
     const mm = x => x == null || x === '' || isNaN(+x) ? null : Math.max(0, Math.min(60, +x));
     v.brakes = { corners: {}, front: {}, rear: {}, fluid: {} };
@@ -355,13 +387,17 @@ async function syncCloud() {
   } catch (e) { const n = cloud(); n.err = e.message; setCloud(n); }
   syncing = false;
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncCloud(); });
+document.addEventListener('visibilitychange', () => {
+  heroRotation();
+  if (document.visibilityState === 'visible') syncCloud();
+});
 window.addEventListener && window.addEventListener('focus', syncCloud);
 
 function disconnectCloud() { if (confirm('Disconnect cloud backup? The backup copy stays in your GitHub account.')) { setCloud({}); render(); } }
 const veh = () => db.vehicles.find(v => v.id === db.sel);
 const addMonths = (d, m) => { const x = new Date(d + 'T12:00:00'); const day = x.getDate(); x.setDate(1); x.setMonth(x.getMonth() + m); x.setDate(Math.min(day, new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate())); return x; };
-const daysTo = d => Math.round((d - new Date()) / 864e5);
+const utcDay = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+const daysTo = d => Math.round((utcDay(d) - utcDay(new Date())) / 864e5);
 
 function lastLog(v, name) {
   return v.logs.filter(l => l.type.toLowerCase() === name.toLowerCase())
@@ -527,10 +563,18 @@ function heroPick(cars, currentId, rand = Math.random) {
   do { next = pool[Math.floor(rand() * pool.length)]; } while (next.id === currentId);
   return next;
 }
-function shuffleHero() { const n = heroPick(db.vehicles, heroCarId); if (n) { heroCarId = n.id; render(); } }
+function shuffleHero() {
+  if (document.visibilityState === 'hidden') return;
+  const n = heroPick(db.vehicles, heroCarId);
+  if (!n) return;
+  heroCarId = n.id;
+  const slot = $('#hero-slot');
+  if (slot && typeof slot.nodeType === 'number') slot.innerHTML = heroCard(n, { shuffle: true }) + statStrip(n);
+  else render();
+}
 function heroRotation() {
   if (typeof clearInterval === 'function') clearInterval(heroTimer); heroTimer = null;
-  if (db.tab === 'home' && db.sel === 'all' && db.vehicles.filter(v => v.photo).length > 1)
+  if (document.visibilityState !== 'hidden' && db.tab === 'home' && db.sel === 'all' && db.vehicles.filter(v => v.photo).length > 1)
     if (typeof setInterval === 'function') heroTimer = setInterval(shuffleHero, 10000);
 }
 function setPhoto(carId, input) {
@@ -543,7 +587,12 @@ function setPhoto(carId, input) {
     cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
     cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
     const v = db.vehicles.find(x => x.id === carId);
-    if (v) { v.photo = cv.toDataURL('image/jpeg', 0.72); save(); render(); }
+    if (v) {
+      const prev = v.photo;
+      v.photo = cv.toDataURL('image/jpeg', 0.72);
+      if (!save()) { v.photo = prev; saveLocal(); snapshotVehicles(); }
+      render();
+    }
     URL.revokeObjectURL(img.src);
   };
   img.src = URL.createObjectURL(file);
@@ -557,7 +606,7 @@ function heroCard(v, opts = {}) {
   const set = mountedSetOf(v);
   const title = [v.info?.year, v.info?.make, v.info?.model].filter(Boolean).join(' ') || v.name;
   return `<div class="hero" ${opts.shuffle ? 'onclick="shuffleHero()" title="Tap for another car"' : ''}>
-    ${v.photo ? `<img src="${v.photo}" alt="${esc(v.name)}">` : `<div class="heroempty">${icon('camera', 34)}<div>No photo yet for ${esc(v.name)}</div></div>`}
+    ${v.photo ? `<img src="${esc(v.photo)}" alt="${esc(v.name)}">` : `<div class="heroempty">${icon('camera', 34)}<div>No photo yet for ${esc(v.name)}</div></div>`}
     <div class="herofade"></div>
     <div class="herotext"><div class="herotitle">${esc(title)}</div>
     <div class="mu" style="color:#d6dbe2">${fmt(v.odo)} mi${set ? ' · ' + esc(set) + ' on car' : ''}</div></div>
@@ -566,8 +615,16 @@ function heroCard(v, opts = {}) {
     ${v.photo && !opts.shuffle ? `<button class="herobtn herodel" onclick="removePhoto('${v.id}')">✕</button>` : ''}
   </div>`;
 }
+function nextUpFor(v) {
+  let best = null;
+  for (const r of v.reminders) {
+    const d = dueInfo(v, r);
+    if (d && (!best || (d.days ?? 1e9) < (best.d.days ?? 1e9))) best = { v, r, d };
+  }
+  return best;
+}
 function statStrip(v) {
-  const up = nextUp().filter(i => i.v.id === v.id)[0];
+  const up = nextUpFor(v);
   const last = [...v.logs].sort((a, b) => b.date.localeCompare(a.date))[0];
   const open = (v.checks || []).filter(c => !c.done).length;
   const cell = (k, a, b) => `<div class="stat"><div class="statk">${k}</div><div class="statv">${a}</div><div class="mu">${b}</div></div>`;
@@ -635,7 +692,12 @@ function brakesView(v) {
     <label class="mu">Last changed<input type="date" value="${esc(b.fluid.date)}" onchange="saveFluid('date',this.value)"></label></div></div>`;
 }
 // ---- Phase 1 fitment visualizer (experimental, opt-in) ----
-function setExperimental(on) { db.experimental = on; saveLocal(); render(); }
+const FITMENT_ASSETS = ['body-miata.jpg', 'body-gti.jpg', 'body-sonic.jpg', 'wheel-6spoke-bronze.webp', 'wheel-split5-bronze.webp'];
+function warmFitmentAssets() {
+  if (typeof caches === 'undefined' || !location.protocol.startsWith('http')) return;
+  caches.open('garagelog-v4').then(c => Promise.allSettled(FITMENT_ASSETS.map(f => c.add(f)))).catch(() => {});
+}
+function setExperimental(on) { db.experimental = on; saveLocal(); if (on) warmFitmentAssets(); render(); }
 function saveFit(field, val) { const f = veh().fitment; f[field] = isNaN(+val) || ['profile','style','finish','caliper','body'].includes(field) ? val : +val; save(); render(); }
 function wheelSvg(cx, cy, f, scale) {
   const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
@@ -660,7 +722,7 @@ function wheelSvg(cx, cy, f, scale) {
 }
 const FACTORY_COLORS = [
   { match: v => is2001Miata(v), label: '2001 MX-5 factory colors', colors: [['Classic Red', '#a6192e'], ['Brilliant Black', '#0d0d0f'], ['Sunlight Silver', '#c8ccd2'], ['Emerald Mica', '#14453d'], ['Sapphire Blue', '#1d3a6e'], ['Crystal Blue', '#7fa8c9'], ['Midnight Blue', '#101d33'], ['Vivid Yellow', '#f2c500']] },
-  { match: v => is2013Sonic(v), label: '2013 Sonic factory colors', colors: [['Summit White', '#f2f2f2'], ['Black Granite', '#17191c'], ['Silver Ice', '#c9ced4'], ['Cyber Gray', '#565d63'], ['Crystal Red', '#8e1f2f'], ['Blue Topaz', '#1d4e6e'], ['Inferno Orange', '#d95d14']] },
+  { match: v => is2013SonicModel(v), label: '2013 Sonic factory colors', colors: [['Summit White', '#f2f2f2'], ['Black Granite', '#17191c'], ['Silver Ice', '#c9ced4'], ['Cyber Gray', '#565d63'], ['Crystal Red', '#8e1f2f'], ['Blue Topaz', '#1d4e6e'], ['Inferno Orange', '#d95d14']] },
   { match: v => canConfirm2023Gti(v), label: '2023 GTI factory colors', colors: [['Deep Black Pearl', '#101216'], ['Pure White', '#f4f4f4'], ['Kings Red', '#9e1b32'], ['Moonstone Gray', '#8b9299'], ['Atlantic Blue', '#1d4e79'], ['Pomelo Yellow', '#e8c832']] }
 ];
 function samplePhotoColor() {
@@ -689,32 +751,42 @@ function samplePhotoColor() {
   img.src = v.photo;
 }
 const BODY_ASSETS = [
-  { match: v => is2001Miata(v), file: 'assets/body-miata.jpg', rear: 22.8, front: 80.5, cy: 63.2, dia: 13.8, stockDia: 586, len: 3945 },
-  { match: v => canConfirm2023Gti(v), file: 'assets/body-gti.jpg', rear: 22.5, front: 84.5, cy: 66, dia: 14.6, stockDia: 660, len: 4260 },
-  { match: v => is2013Sonic(v), file: 'assets/body-sonic.jpg', rear: 20.5, front: 82.5, cy: 68, dia: 14.1, stockDia: 620, len: 4039 }
+  { match: v => is2001Miata(v), file: 'body-miata.jpg', rear: 22.8, front: 80.5, cy: 63.2, dia: 13.8, stockDia: 586, len: 3945, stockW: 6, stockET: 40 },
+  { match: v => canConfirm2023Gti(v), file: 'body-gti.jpg', rear: 22.5, front: 84.5, cy: 66, dia: 14.6, stockDia: 660, len: 4260, stockW: 7.5, stockET: 51 },
+  { match: v => is2013SonicModel(v), file: 'body-sonic.jpg', rear: 20.5, front: 82.5, cy: 68, dia: 14.1, stockDia: 620, len: 4039, stockW: 6, stockET: 39 }
 ];
+const PROFILE_SPECS = {
+  coupe: { len: 3945, hgt: 1225, wb: 2265, frontOver: 830, stockW: 6, stockET: 40 },
+  hatch: { len: 4260, hgt: 1475, wb: 2630, frontOver: 860, stockW: 7.5, stockET: 50 },
+  sedan: { len: 4520, hgt: 1460, wb: 2700, frontOver: 920, stockW: 7, stockET: 45 }
+};
+const wheelAssetFor = f => f.style === 'split5' ? 'wheel-split5-bronze.webp' : 'wheel-6spoke-bronze.webp';
+function fitMetrics(v, f) {
+  const a = BODY_ASSETS.find(x => x.match(v));
+  const base = a || PROFILE_SPECS[f.profile] || PROFILE_SPECS.coupe;
+  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const poke = Math.round((f.width * 25.4 / 2 - f.offset) - (base.stockW * 25.4 / 2 - base.stockET));
+  return { a, tireDiaMm, poke };
+}
+function fitReadoutText(f, tireDiaMm, poke) {
+  return `${f.dia}x${f.width} ET${f.offset} · ${f.tireW}/${f.tireA}R${f.dia} · overall Ø ${Math.round(tireDiaMm)} mm · drop ${f.drop} mm · poke vs stock ≈ ${poke >= 0 ? '+' : ''}${poke} mm`;
+}
 function fitmentStage(v, f, tireDiaMm) {
   const a = BODY_ASSETS.find(x => x.match(v));
   if (!a) return null;
   const wPct = a.dia * tireDiaMm / a.stockDia;
   const dropPct = f.drop / a.len * 100 * (1100 / 622);
-  const wheel = cx => `<img src="assets/wheel-split5-bronze.png" alt="" style="position:absolute;width:${wPct}%;left:${cx - wPct / 2}%;top:${a.cy - wPct * 1100 / 622 / 2}%;border-radius:50%">`;
+  const wSrc = wheelAssetFor(f);
+  const wheel = (id, cx) => `<img id="${id}" src="${wSrc}" alt="" style="position:absolute;width:${wPct}%;left:${cx - wPct / 2}%;top:${a.cy - wPct * 1100 / 622 / 2}%;border-radius:50%">`;
   return `<div style="position:relative;aspect-ratio:1100/622;background:#0d0f12;border-radius:12px;overflow:hidden">
-    <img src="${a.file}" alt="${esc(v.name)} side profile" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:translateY(${dropPct}%)">
-    ${wheel(a.rear)}${wheel(a.front)}</div>
-    <div class="mu">Generated body asset + wheel asset, composited at true scale. If the image is blank, the asset files still need uploading to the repo (assets/ folder).</div>`;
+    <img id="fit-body" src="${a.file}" alt="${esc(v.name)} side profile" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:translateY(${dropPct}%)">
+    ${wheel('fit-wr', a.rear)}${wheel('fit-wf', a.front)}</div>
+    <div class="mu">Generated body asset + wheel asset, composited at true scale.</div>`;
 }
-function fitmentView(v) {
-  const f = v.fitment;
-  // Real proportions per profile: length/height/wheelbase in mm, scaled to fit 800px.
-  const P = {
-    coupe: { len: 3945, hgt: 1225, wb: 2265, frontOver: 830 },
-    hatch: { len: 4260, hgt: 1475, wb: 2630, frontOver: 860 },
-    sedan: { len: 4520, hgt: 1460, wb: 2700, frontOver: 920 }
-  }[f.profile];
+function fitSvgMarkup(f, tireDiaMm) {
+  const P = PROFILE_SPECS[f.profile] || PROFILE_SPECS.coupe;
   const scale = 720 / P.len, ground = 258;
   const x0 = 40, frontX = x0 + (P.len - P.frontOver) * scale, rearX = frontX - P.wb * scale;
-  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
   const R = tireDiaMm / 2 * scale, cy = ground - R;
   const dropPx = f.drop * scale;
   const archR = R + Math.max(3, (30 - f.drop) * scale);
@@ -748,24 +820,56 @@ function fitmentView(v) {
   }[f.profile];
   const bodyPath = `${shapes.body} L${Rt - 2},${sillY} L${frontX + archR},${sillY} A ${archR} ${archR} 0 0 0 ${frontX - archR},${sillY}
     L${rearX + archR},${sillY} A ${archR} ${archR} 0 0 0 ${rearX - archR},${sillY} L${L + 4},${sillY} Z`;
-  const poke = Math.round(f.width * 25.4 / 2 - f.offset - 62);
-  const slider = (label, field, min, max, step, unit) => `<label class="mu">${label}: <b>${f[field]}${unit}</b>
-    <input type="range" min="${min}" max="${max}" step="${step}" value="${f[field]}" onchange="saveFit('${field}',this.value)"></label>`;
+  return `<svg viewBox="0 0 800 280" style="width:100%;background:radial-gradient(ellipse at 50% 85%,#1c2129,#0d0f12);border-radius:12px">
+    <ellipse cx="400" cy="${ground + 4}" rx="350" ry="10" fill="#000" opacity=".55"/>
+    <line x1="10" y1="${ground}" x2="790" y2="${ground}" stroke="#333a44" stroke-width="2"/>
+    <path d="${bodyPath}" fill="${f.body}" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/>
+    <path d="${shapes.glass}" fill="#10141a" opacity=".92"/>
+    <path d="M${(rearX + frontX) / 2 + 30},${sillY - 74} L${(rearX + frontX) / 2 + 26},${sillY - 6}" stroke="rgba(0,0,0,.35)" stroke-width="2"/>
+    <ellipse cx="${Rt - 26}" cy="${sillY - 48}" rx="17" ry="6" fill="#f5e9c8" opacity=".9" transform="rotate(-14 ${Rt - 26} ${sillY - 48})"/>
+    <rect x="${L + 6}" y="${sillY - 44}" width="16" height="7" rx="3" fill="#c22" opacity=".9"/>
+    ${wheelSvg(rearX, cy, f, scale)}${wheelSvg(frontX, cy, f, scale)}
+  </svg>`;
+}
+function previewFit(field, val, unit = '') {
+  const v = veh(); if (!v) return;
+  const f = v.fitment;
+  f[field] = isNaN(+val) || ['profile', 'style', 'finish', 'caliper', 'body'].includes(field) ? val : +val;
+  const valEl = $('#fit-val-' + field);
+  if (valEl) valEl.textContent = f[field] + unit;
+  const { a, tireDiaMm, poke } = fitMetrics(v, f);
+  const ro = $('#fit-readout');
+  if (ro) ro.textContent = fitReadoutText(f, tireDiaMm, poke);
+  if (a) {
+    const wPct = a.dia * tireDiaMm / a.stockDia;
+    const dropPct = f.drop / a.len * 100 * (1100 / 622);
+    const body = $('#fit-body'), wr = $('#fit-wr'), wf = $('#fit-wf');
+    if (body && body.style) body.style.transform = `translateY(${dropPct}%)`;
+    const posWheel = (el, cx) => {
+      if (!el || !el.style) return;
+      el.style.width = wPct + '%';
+      el.style.left = (cx - wPct / 2) + '%';
+      el.style.top = (a.cy - wPct * 1100 / 622 / 2) + '%';
+    };
+    posWheel(wr, a.rear);
+    posWheel(wf, a.front);
+  } else {
+    const wrap = $('#fit-svg-wrap');
+    if (wrap) wrap.innerHTML = fitSvgMarkup(f, tireDiaMm);
+  }
+}
+function commitFit(field, val, unit = '') { previewFit(field, val, unit); save(); }
+function fitmentView(v) {
+  const f = v.fitment;
+  const { tireDiaMm, poke } = fitMetrics(v, f);
+  const slider = (label, field, min, max, step, unit) => `<label class="mu">${label}: <b id="fit-val-${field}">${f[field]}${unit}</b>
+    <input type="range" min="${min}" max="${max}" step="${step}" value="${f[field]}" oninput="previewFit('${field}',this.value,'${unit}')" onchange="commitFit('${field}',this.value,'${unit}')"></label>`;
   const colors = (field, list) => `<div class="row"><span class="mu">${field === 'caliper' ? 'Caliper' : field === 'body' ? 'Body' : 'Wheel finish'}</span><span>${list.map(c =>
     `<button onclick="saveFit('${field}','${c}')" style="background:${c};width:26px;height:26px;border-radius:50%;padding:0;margin-left:4px;${f[field] === c ? 'outline:2px solid var(--tx)' : ''}" aria-label="${field} ${c}"></button>`).join('')}</span></div>`;
   const stage = fitmentStage(v, f, tireDiaMm);
   return `<div class="card"><h2 style="margin:0">Fitment — ${esc(v.name)}</h2>
-    ${stage || `<svg viewBox="0 0 800 280" style="width:100%;background:radial-gradient(ellipse at 50% 85%,#1c2129,#0d0f12);border-radius:12px">
-      <ellipse cx="400" cy="${ground + 4}" rx="350" ry="10" fill="#000" opacity=".55"/>
-      <line x1="10" y1="${ground}" x2="790" y2="${ground}" stroke="#333a44" stroke-width="2"/>
-      <path d="${bodyPath}" fill="${f.body}" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/>
-      <path d="${shapes.glass}" fill="#10141a" opacity=".92"/>
-      <path d="M${(rearX + frontX) / 2 + 30},${sillY - 74} L${(rearX + frontX) / 2 + 26},${sillY - 6}" stroke="rgba(0,0,0,.35)" stroke-width="2"/>
-      <ellipse cx="${Rt - 26}" cy="${sillY - 48}" rx="17" ry="6" fill="#f5e9c8" opacity=".9" transform="rotate(-14 ${Rt - 26} ${sillY - 48})"/>
-      <rect x="${L + 6}" y="${sillY - 44}" width="16" height="7" rx="3" fill="#c22" opacity=".9"/>
-      ${wheelSvg(rearX, cy, f, scale)}${wheelSvg(frontX, cy, f, scale)}
-    </svg>`}
-    <div class="mu">${f.dia}x${f.width} ET${f.offset} · ${f.tireW}/${f.tireA}R${f.dia} · overall Ø ${Math.round(tireDiaMm)} mm · drop ${f.drop} mm · poke vs stock ≈ ${poke >= 0 ? '+' : ''}${poke} mm</div>
+    ${stage || `<div id="fit-svg-wrap">${fitSvgMarkup(f, tireDiaMm)}</div>`}
+    <div id="fit-readout" class="mu">${fitReadoutText(f, tireDiaMm, poke)}</div>
     <div class="chips">${['coupe', 'hatch', 'sedan'].map(p => `<button class="chip ${f.profile === p ? 'on' : ''}" onclick="saveFit('profile','${p}')">${p}</button>`).join('')}
     ${[['five', '5-spoke'], ['split5', 'Split-5'], ['mesh', 'Mesh'], ['multi', 'Multi'], ['dish', 'Dish']].map(([s2, l]) =>
       `<button class="chip ${f.style === s2 ? 'on' : ''}" onclick="saveFit('style','${s2}')">${l}</button>`).join('')}</div>
@@ -786,7 +890,7 @@ const views = {
       if (!db.vehicles.some(v => v.id === heroCarId && v.photo)) heroCarId = heroPick(db.vehicles, null)?.id || db.vehicles[0].id;
       const hero = db.vehicles.find(v => v.id === heroCarId) || db.vehicles[0];
       const up = nextUp();
-      return `${heroCard(hero, { shuffle: true })}${statStrip(hero)}${shortcutRow()}
+      return `<div id="hero-slot">${heroCard(hero, { shuffle: true })}${statStrip(hero)}</div>${shortcutRow()}
         <h2>Next up — all cars</h2>
         ${up.length ? nextUpCards(up) : '<div class="card mu">No reminders with a due date yet. Add reminders per car in Log or Records.</div>'}`;
     }
@@ -957,7 +1061,12 @@ function backupCards() {
         <input id="imp" type="file" accept="application/json" hidden onchange="importData(event)"></div>`;
 }
 
-function setOdo(e) { e.preventDefault(); veh().odo = parseMileage(new FormData(e.target).get('odo')); save(); render(); }
+function setOdo(e) {
+  e.preventDefault();
+  const odo = parseMileage(new FormData(e.target).get('odo'));
+  if (!Number.isFinite(odo) || odo < 0) return toast('Enter a valid mileage.');
+  veh().odo = odo; save(); render();
+}
 function quickLog(carId, name) { name = decodeURIComponent(name); db.sel = carId; db.tab = 'log'; saveLocal(); render(); document.querySelector('[name=type]').value = name; document.querySelector('[name=notes]').focus(); }
 function delRem(carId, id) { if (!confirm('Remove this reminder?')) return; const v = db.vehicles.find(x => x.id === carId); if (!v) return; v.reminders = v.reminders.filter(r => r.id !== id); save(); render(); }
 function setServiceSchedule(schedule) {
@@ -1136,11 +1245,9 @@ function addTires(e) {
   if (!setName) return toast('Type a custom set name, or pick one from the list.');
   if (!f.unk && f.offset && !(+f.offset >= 0)) return toast('Miles already on the tires cannot be negative.');
   const mountTo = wheels.filter(p => f['w_' + p] === 'on');
-  const busy = v.tires.filter(t => mountTo.includes(t.pos) && t.set !== setName);
-  if (busy.length && !confirm(`${busy.length} tire(s) from another set are on those wheels. Move them to Stored?`)) return;
+  const busy = v.tires.filter(t => mountTo.includes(t.pos));
+  if (busy.length && !confirm(`${busy.length} tire(s) are already on those wheels. Move them to Stored?`)) return;
   busy.forEach(t => setPos(v, t, 'Stored'));
-  const replaced = v.tires.filter(t => mountTo.includes(t.pos));
-  replaced.forEach(t => setPos(v, t, 'Stored'));
   wheels.forEach(p => {
     const t = { id: uid(), set: setName, brand: f.brand, size: f.size, dot: f.dot, tread: f.tread === '' ? null : Math.max(0, Math.min(20, +f.tread || 0)), psi: f.psi === '' ? null : Math.max(0, Math.min(80, +f.psi || 0)), offset: f.unk ? 0 : +f.offset || 0, unk: !!f.unk, pos: 'Stored', lastPos: p, hist: [] };
     v.tires.push(t);
@@ -1245,8 +1352,10 @@ function delCar() { if (confirm('Delete this car and ALL its data?')) { (db.dele
 
 function exportData() {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 1)], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify(db, null, 1)], { type: 'application/json' }));
+  a.href = url;
   a.download = `garagelog-${today()}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function importData(e) {
   const f = e.target.files[0]; if (!f) return;
