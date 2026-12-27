@@ -7,10 +7,8 @@ const MOD_CATS = ['Cooling', 'Suspension', 'Brakes', 'Wheels/Tires', 'Engine', '
 const TABS = [['home', 'home', 'Home'], ['log', 'wrench', 'Log'], ['tires', 'flag', 'Pit Stop'], ['miles', 'records', 'Records'], ['car', 'car', 'Garage']];
 // Inline line icons (Lucide-style, stroke only) — no emoji anywhere in the UI.
 const ICONS = {
-  due: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="16.5" cy="16.5" r="3.5" fill="var(--bg)"/><path d="M16.5 14.5v2l1.5 1"/>',
   wrench: '<path d="M14.7 6.3a4.6 4.6 0 0 0-6.1 6.1L3 18l3 3 5.6-5.6a4.6 4.6 0 0 0 6.1-6.1L14 13l-3-3 3.7-3.7z"/>',
   wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6M5.6 5.6l4.2 4.2M14.2 14.2l4.2 4.2M18.4 5.6l-4.2 4.2M9.8 14.2l-4.2 4.2"/>',
-  book: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
   car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
   flag: '<path d="M5 21V4"/><path d="M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>',
   records: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
@@ -265,10 +263,11 @@ async function fetchRemote() {
   const g = await gh('/gists/' + cloud().gist), f = g.files['garagelog.json'];
   return normalizeDb(JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content));
 }
+const isTyping = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
 function adoptDb(next) {
   const changed = dataJson(next) !== dataJson(db);
   db = next; saveLocal(); snapshotVehicles();
-  if (changed && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render();
+  if (changed && !isTyping()) render();
   return changed;
 }
 let syncing = false, cloudOverwriteNext = false;
@@ -298,7 +297,7 @@ async function backupNow(quiet, overwrite) {
     const n = cloud(); n.err = e.message; setCloud(n); if (!quiet) toast(e.message);
   }
   syncing = false;
-  if (db.tab === 'car' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render();
+  if (db.tab === 'car' && !isTyping()) render();
 }
 function connectCloud(e) {
   e.preventDefault();
@@ -392,10 +391,7 @@ function normalizeDb(d) {
 async function restoreCloud(skipConfirm) {
   if (!skipConfirm && !confirm('Restore the cloud backup onto this device? This replaces the data currently on this device.')) return;
   try {
-    const g = await gh('/gists/' + cloud().gist);
-    const f = g.files['garagelog.json'];
-    const d = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content);
-    db = normalizeDb(d); saveLocal(); snapshotVehicles(); render(); toast('Restored from cloud.');
+    db = await fetchRemote(); saveLocal(); snapshotVehicles(); render(); toast('Restored from cloud.');
   } catch (e) { toast(e.message); }
 }
 // Cross-device sync: merge per-vehicle (see mergeDb). Runs on open and on focus.
@@ -415,7 +411,7 @@ document.addEventListener('visibilitychange', () => {
   heroRotation();
   if (document.visibilityState === 'visible') syncCloud();
 });
-window.addEventListener && window.addEventListener('focus', syncCloud);
+window.addEventListener('focus', syncCloud);
 
 function disconnectCloud() { if (confirm('Disconnect cloud backup? The backup copy stays in your GitHub account.')) { setCloud({}); render(); } }
 const veh = () => db.vehicles.find(v => v.id === db.sel);
@@ -432,6 +428,7 @@ const CAR_COLORS = ['#f59e0b', '#38bdf8', '#34d399', '#f472b6', '#a78bfa', '#fb7
 const carColor = v => CAR_COLORS.includes(v.color) ? v.color : CAR_COLORS[0];
 const dot = v => `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${carColor(v)};margin-right:6px"></span>`;
 const fmtDate = d => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const fmtInterval = (mi, mo) => [mi && fmt(mi) + ' mi', mo && mo + ' mo'].filter(Boolean).join(' or ');
 // Projected due date: time interval vs. mileage interval at the car's miles/year, whichever comes first.
 function dueInfo(v, r) {
   const last = lastLog(v, r.name);
@@ -442,12 +439,6 @@ function dueInfo(v, r) {
   if (dueOdo != null && v.milesPerYear > 0) dates.push(new Date(Date.now() + (dueOdo - v.odo) / v.milesPerYear * 365.25 * 864e5));
   const dueDate = dates.length ? new Date(Math.min(...dates)) : null;
   return { last, dueOdo, dueDate, days: dueDate ? daysTo(dueDate) : null };
-}
-function dueLine(v, r) {
-  const d = dueInfo(v, r);
-  if (!d) return '';
-  const parts = [d.dueDate && fmtDate(d.dueDate), d.dueOdo != null && fmt(d.dueOdo) + ' mi'].filter(Boolean);
-  return parts.length ? `<div><b>${parts.join(' · ')}</b>${d.days != null ? ` <span class="mu">(${d.days < 0 ? -d.days + ' days overdue' : d.days === 0 ? 'due today' : 'in ' + d.days + ' days'})</span>` : ''}</div>` : '';
 }
 function nextUp() {
   const items = [];
@@ -496,7 +487,7 @@ function reminderCard(cv, r, s, note) {
     <summary><div class="row"><h3>${title}</h3><span class="tag ${s.cls}">${s.label}</span></div>
     <div class="mu">${line}</div>
     ${prog != null ? `<div class="pbar"><i style="width:${Math.round(prog * 100)}%;${s.cls === 'over' ? 'background:var(--bad)' : ''}"></i></div>` : ''}</summary>
-    <div class="mu" style="margin-top:8px">${s.text} · every ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}</div>
+    <div class="mu" style="margin-top:8px">${s.text} · every ${fmtInterval(r.mi, r.mo)}</div>
     ${note || ''}
     <div class="row" style="margin-top:8px"><span><button class="sec" onclick="quickLog('${cv.id}','${encArg(r.name)}')">Log it now</button> ${r.guide ? `<a href="${esc(r.guide)}" target="_blank" rel="noopener noreferrer"><button class="sec">Guide ↗</button></a>` : ''} <button class="sec" onclick="setGuide('${cv.id}','${r.id}')">${r.guide ? 'Edit guide' : 'Add guide'}</button></span><button class="del" onclick="delRem('${cv.id}','${r.id}')">Remove</button></div></details>`;
 }
@@ -576,7 +567,6 @@ function addVehicle() {
   db.vehicles.push(v); db.sel = v.id; db.tab = 'car'; save(); render();
 }
 
-
 // ---- Home landing: hero photo per car ----
 let heroCarId = null, heroTimer = null;
 function heroPick(cars, currentId, rand = Math.random) {
@@ -597,9 +587,11 @@ function shuffleHero() {
   else render();
 }
 function heroRotation() {
-  if (typeof clearInterval === 'function') clearInterval(heroTimer); heroTimer = null;
-  if (document.visibilityState !== 'hidden' && db.tab === 'home' && db.sel === 'all' && db.vehicles.filter(v => v.photo).length > 1)
-    if (typeof setInterval === 'function') heroTimer = setInterval(shuffleHero, 10000);
+  if (typeof clearInterval === 'function') clearInterval(heroTimer);
+  heroTimer = null;
+  if (typeof setInterval === 'function' && document.visibilityState !== 'hidden' && db.tab === 'home' && db.sel === 'all' && db.vehicles.filter(v => v.photo).length > 1) {
+    heroTimer = setInterval(shuffleHero, 10000);
+  }
 }
 function setPhoto(carId, input) {
   const file = input.files?.[0];
@@ -765,12 +757,13 @@ function loadAssetModule(name) {
   const cached = assetUrl(name);
   if (cached) return Promise.resolve(cached);
   if (GL_ASSET_PENDING.has(name)) return GL_ASSET_PENDING.get(name);
-  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return Promise.resolve(null);
+  const host = document.head || document.documentElement;
+  if (!host || typeof document.createElement !== 'function') return Promise.resolve(null);
   const p = new Promise(resolve => {
     const s = document.createElement('script');
     s.src = assetModulePath(name);
     s.async = true;
-    if (s.dataset) s.dataset.glAsset = name;
+    s.dataset.glAsset = name;
     let done = false;
     const finish = ok => {
       if (done) return;
@@ -779,14 +772,12 @@ function loadAssetModule(name) {
       const url = ok ? assetUrl(name) : null;
       if (url) GL_ASSET_FAILED.delete(name);
       else GL_ASSET_FAILED.add(name);
-      if (s.parentNode && typeof s.parentNode.removeChild === 'function') s.parentNode.removeChild(s);
+      s.parentNode?.removeChild(s);
       resolve(url);
     };
     s.onload = () => finish(true);
     s.onerror = () => finish(false);
-    const host = document.head || document.documentElement || document.body;
-    if (host && typeof host.appendChild === 'function') host.appendChild(s);
-    else finish(false);
+    host.appendChild(s);
   });
   GL_ASSET_PENDING.set(name, p);
   return p;
@@ -800,14 +791,15 @@ function ensureFitmentAssets(v, f) {
   });
 }
 window.addEventListener('online', () => {
-  if (GL_ASSET_FAILED.size) {
-    GL_ASSET_FAILED.clear();
-    if (db.experimental && db.tab === 'tires' && pitSection === 'fitment' && veh()) render();
-  }
+  if (!GL_ASSET_FAILED.size) return;
+  GL_ASSET_FAILED.clear();
+  if (db.experimental && db.tab === 'tires' && pitSection === 'fitment' && veh()) render();
 });
 let fitCompareStock = false;
 function setExperimental(on) { db.experimental = on; saveLocal(); render(); }
 function toggleFitCompare() { fitCompareStock = !fitCompareStock; render(); }
+const FIT_STR_FIELDS = ['profile', 'style', 'wheelMode', 'rotorStyle', 'finish', 'caliper', 'body'];
+const coerceFitVal = (field, val) => isNaN(+val) || FIT_STR_FIELDS.includes(field) ? val : +val;
 function saveFit(field, val) {
   fitCompareStock = false;
   const f = veh().fitment;
@@ -816,7 +808,7 @@ function saveFit(field, val) {
   } else if (field === 'rotorStyle') {
     if (ROTOR_STYLES.includes(val)) f.rotorStyle = val;
   } else {
-    f[field] = isNaN(+val) || ['profile', 'style', 'wheelMode', 'rotorStyle', 'finish', 'caliper', 'body'].includes(field) ? val : +val;
+    f[field] = coerceFitVal(field, val);
   }
   save(); render();
 }
@@ -854,11 +846,13 @@ function shadeHex(hex, amt) {
   const r = clamp(((n >> 16) & 255) + amt), g = clamp(((n >> 8) & 255) + amt), b = clamp((n & 255) + amt);
   return '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
 }
+const polar = (r, deg) => [100 + Math.cos(deg * Math.PI / 180) * r, 100 + Math.sin(deg * Math.PI / 180) * r];
+const tireDia = f => f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
 function buildWheelSvg(f, opts = {}) {
   const id = opts.id || 'w', axle = opts.axle || 'front';
   const lug = opts.lug || 5;
   const rotorMm = opts.rotorMm || (axle === 'front' ? 280 : 250);
-  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const tireDiaMm = tireDia(f);
   const rimMm = f.dia * 25.4;
   const rimR = Math.max(42, Math.min(88, (rimMm / tireDiaMm) * 100));
   const rotorR = Math.max(rimR * 0.44, Math.min(rimR * 0.84, (rotorMm / rimMm) * rimR));
@@ -868,12 +862,10 @@ function buildWheelSvg(f, opts = {}) {
   // Front caliper sits on trailing (left) side; rear caliper sits on leading (right) side.
   const calAngle = axle === 'front' ? 180 : 0;
   const calOuter = rotorR * 1.04, calInner = rotorR * 0.62;
-  const polar = (r, deg) => [100 + Math.cos(deg * Math.PI / 180) * r, 100 + Math.sin(deg * Math.PI / 180) * r];
   const [c1x, c1y] = polar(calOuter, calAngle - 27), [c2x, c2y] = polar(calOuter, calAngle + 27);
   const [c3x, c3y] = polar(calInner, calAngle + 23), [c4x, c4y] = polar(calInner, calAngle - 23);
   const calPath = `M${c1x.toFixed(1)},${c1y.toFixed(1)} A${calOuter.toFixed(1)},${calOuter.toFixed(1)} 0 0 1 ${c2x.toFixed(1)},${c2y.toFixed(1)} L${c3x.toFixed(1)},${c3y.toFixed(1)} A${calInner.toFixed(1)},${calInner.toFixed(1)} 0 0 0 ${c4x.toFixed(1)},${c4y.toFixed(1)} Z`;
 
-  // Spokes by style family
   let spokes = '';
   const spokeCount = { five: 5, six: 6, split5: 5, mesh: 10, multi: 10, dish: 0 }[f.style] ?? 6;
   if (f.style === 'dish') {
@@ -913,7 +905,6 @@ function buildWheelSvg(f, opts = {}) {
     }
   }
 
-  // Lug nuts (accurate 4-lug or 5-lug pattern)
   let lugs = '';
   for (let i = 0; i < lug; i++) {
     const [lx, ly] = polar(hubR * 0.62, i * (360 / lug) - 90);
@@ -921,7 +912,6 @@ function buildWheelSvg(f, opts = {}) {
       <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="${(hubR * 0.10).toFixed(1)}" fill="#8d96a3"/>`;
   }
 
-  // Rotor surface detail by style (blank / slotted / drilled)
   const rotorDetail = rotorDetailSvg(f.rotorStyle || 'blank', rotorR * 0.56, rotorR * 0.90, 1.2);
 
   const swMid = (100 + rimR) / 2;
@@ -958,7 +948,7 @@ function buildWheelSvg(f, opts = {}) {
   </svg>`;
 }
 function wheelSvg(cx, cy, f, scale) {
-  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const tireDiaMm = tireDia(f);
   const R = tireDiaMm / 2 * scale;
   return `<g transform="translate(${(cx - R).toFixed(1)},${(cy - R).toFixed(1)}) scale(${(R / 100).toFixed(4)})">${buildWheelSvg(f, { id: 'fb-' + Math.round(cx) })}</g>`;
 }
@@ -1051,15 +1041,13 @@ function wheelFinishFilter(style, finish) {
   return table[base]?.[fin] || 'none';
 }
 function rotorSizePct(f, rotorMm) {
-  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const tireDiaMm = tireDia(f);
   return Math.max(44, Math.min(68, (rotorMm / tireDiaMm) * 116));
 }
 function caliperMirrorFor(axle) {
-  // Front caliper sits trailing (left / 9 o'clock); rear sits leading (right / 3 o'clock).
   return (axle === 'front' ? 'left' : 'right') !== CALIPER_ASSET_SIDE;
 }
 function rotorDetailSvg(style, rIn, rOut, strokeW = 1.2) {
-  const polar = (r, deg) => [100 + Math.cos(deg * Math.PI / 180) * r, 100 + Math.sin(deg * Math.PI / 180) * r];
   if (style === 'slotted') {
     let slots = '';
     for (let i = 0; i < 6; i++) {
@@ -1098,7 +1086,6 @@ function buildCaliperSvg(caliperHex, axle) {
   const cal = caliperHex || '#d7263d';
   const calHi = shadeHex(cal, 38), calLo = shadeHex(cal, -42);
   const calAngle = axle === 'front' ? 180 : 0;
-  const polar = (r, deg) => [100 + Math.cos(deg * Math.PI / 180) * r, 100 + Math.sin(deg * Math.PI / 180) * r];
   const [c1x, c1y] = polar(96, calAngle - 30), [c2x, c2y] = polar(96, calAngle + 30);
   const [c3x, c3y] = polar(58, calAngle + 25), [c4x, c4y] = polar(58, calAngle - 25);
   const calPath = `M${c1x.toFixed(1)},${c1y.toFixed(1)} A96,96 0 0 1 ${c2x.toFixed(1)},${c2y.toFixed(1)} L${c3x.toFixed(1)},${c3y.toFixed(1)} A58,58 0 0 0 ${c4x.toFixed(1)},${c4y.toFixed(1)} Z`;
@@ -1110,33 +1097,34 @@ function buildCaliperSvg(caliperHex, axle) {
     <path d="${calPath}" fill="url(#${gid}-cal)" stroke="rgba(0,0,0,.45)" stroke-width="2"/>
   </svg>`;
 }
+const shownFit = v => fitCompareStock ? stockFitFor(v, v.fitment) : v.fitment;
 function rotorImgFallback(img, axle) {
-  const wrap = img && img.parentElement;
+  const wrap = img?.parentElement;
   if (!wrap) return;
   const v = veh();
-  const f = v ? (fitCompareStock ? stockFitFor(v, v.fitment) : v.fitment) : {};
+  const f = v ? shownFit(v) : {};
   wrap.innerHTML = buildRotorSvg(axle, f.rotorStyle);
 }
 function caliperImgFallback(img, axle) {
-  const wrap = img && img.parentElement;
+  const wrap = img?.parentElement;
   if (!wrap) return;
   wrap.style.transform = '';
   const f = veh()?.fitment || {};
   wrap.innerHTML = buildCaliperSvg(f.caliper || '#d7263d', axle);
 }
 function wheelImgFallback(img, axle) {
-  const wrap = img && img.parentElement;
+  const wrap = img?.parentElement;
   const v = veh();
   if (!wrap || !v) return;
-  const f = fitCompareStock ? stockFitFor(v, v.fitment) : v.fitment;
+  const f = shownFit(v);
   const a = BODY_ASSETS.find(x => x.match(v));
   wrap.innerHTML = buildWheelSvg(f, { id: wrap.id || axle, axle, lug: a?.lug || 5, rotorMm: axle === 'front' ? a?.frontRotorMm : a?.rearRotorMm });
 }
 function bodyImgFallback(img) {
   const v = veh();
-  const stage = img && img.parentElement && img.parentElement.parentElement;
+  const stage = img?.parentElement?.parentElement;
   if (!stage || !v) return;
-  const f = fitCompareStock ? stockFitFor(v, v.fitment) : v.fitment;
+  const f = shownFit(v);
   const m = fitMetrics(v, f);
   stage.innerHTML = `<div id="fit-svg-wrap">${fitSvgMarkup(f, m.tireDiaMm)}</div>`;
 }
@@ -1174,7 +1162,7 @@ function stockFitFor(v, f) {
 function fitMetrics(v, f) {
   const a = BODY_ASSETS.find(x => x.match(v));
   const base = a || PROFILE_SPECS[f.profile] || PROFILE_SPECS.coupe;
-  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  const tireDiaMm = tireDia(f);
   const sidewallMm = f.tireW * f.tireA / 100;
   const speedoPct = ((tireDiaMm - base.stockDia) / base.stockDia) * 100;
   const poke = Math.round((f.width * 25.4 / 2 - f.offset) - (base.stockW * 25.4 / 2 - base.stockET));
@@ -1293,51 +1281,51 @@ function previewFit(field, val, unit = '') {
   const v = veh(); if (!v) return;
   fitCompareStock = false;
   const f = v.fitment;
-  f[field] = isNaN(+val) || ['profile', 'style', 'wheelMode', 'rotorStyle', 'finish', 'caliper', 'body'].includes(field) ? val : +val;
+  f[field] = coerceFitVal(field, val);
   if (field === 'drop') { f.pinchF = null; f.pinchR = null; }
   const valEl = $('#fit-val-' + field);
   if (valEl) valEl.textContent = f[field] + unit;
   const m = fitMetrics(v, f);
   const ro = $('#fit-readout');
   if (ro) ro.textContent = fitReadoutText(f, m);
-  if (m.a) {
-    const a = m.a, g = stageGeometry(a, m);
-    const body = $('#fit-body'), wr = $('#fit-wr'), wf = $('#fit-wf');
-    if (body && body.style) body.style.transform = `translateY(${g.bodyShiftPct.toFixed(3)}%) rotate(${m.rakeDeg.toFixed(2)}deg)`;
-    const posWheel = (el, cx, axle) => {
-      if (!el) return;
-      if (el.style) {
-        el.style.width = g.wPct.toFixed(3) + '%';
-        el.style.left = (cx - g.wPct / 2).toFixed(3) + '%';
-        el.style.top = g.wheelTop.toFixed(3) + '%';
-      }
-      const rotorMm = axle === 'front' ? a.frontRotorMm : a.rearRotorMm;
-      const brake = el.querySelector && el.querySelector('.fit-brake');
-      const isPhoto = f.wheelMode !== 'proc' && !!assetUrl(wheelAssetFor(f));
-      if (brake && ['dia', 'tireW', 'tireA'].includes(field)) {
-        if (brake.style) {
-          const pct = rotorSizePct(f, rotorMm);
-          const off = ((100 - pct) / 2).toFixed(2) + '%';
-          brake.style.width = pct.toFixed(2) + '%';
-          brake.style.height = pct.toFixed(2) + '%';
-          brake.style.left = off;
-          brake.style.top = off;
-        }
-      } else if (!isPhoto && ['dia', 'tireW', 'tireA'].includes(field) && 'innerHTML' in el) {
-        el.innerHTML = buildWheelSvg(f, { id: el.id || axle, axle, lug: a.lug, rotorMm });
-      }
-    };
-    posWheel(wr, a.rear, 'rear');
-    posWheel(wf, a.front, 'front');
-  } else {
+  if (!m.a) {
     const wrap = $('#fit-svg-wrap');
     if (wrap) wrap.innerHTML = fitSvgMarkup(f, m.tireDiaMm);
+    return;
   }
+  const a = m.a, g = stageGeometry(a, m);
+  const body = $('#fit-body'), wr = $('#fit-wr'), wf = $('#fit-wf');
+  if (body?.style) body.style.transform = `translateY(${g.bodyShiftPct.toFixed(3)}%) rotate(${m.rakeDeg.toFixed(2)}deg)`;
+  const isSizeChange = ['dia', 'tireW', 'tireA'].includes(field);
+  const isPhoto = f.wheelMode !== 'proc' && !!assetUrl(wheelAssetFor(f));
+  const posWheel = (el, cx, axle) => {
+    if (!el) return;
+    if (el.style) {
+      el.style.width = g.wPct.toFixed(3) + '%';
+      el.style.left = (cx - g.wPct / 2).toFixed(3) + '%';
+      el.style.top = g.wheelTop.toFixed(3) + '%';
+    }
+    if (!isSizeChange) return;
+    const rotorMm = axle === 'front' ? a.frontRotorMm : a.rearRotorMm;
+    const brake = el.querySelector?.('.fit-brake');
+    if (brake?.style) {
+      const pct = rotorSizePct(f, rotorMm);
+      const off = ((100 - pct) / 2).toFixed(2) + '%';
+      brake.style.width = pct.toFixed(2) + '%';
+      brake.style.height = pct.toFixed(2) + '%';
+      brake.style.left = off;
+      brake.style.top = off;
+    } else if (!isPhoto && 'innerHTML' in el) {
+      el.innerHTML = buildWheelSvg(f, { id: el.id || axle, axle, lug: a.lug, rotorMm });
+    }
+  };
+  posWheel(wr, a.rear, 'rear');
+  posWheel(wf, a.front, 'front');
 }
 function commitFit(field, val, unit = '') { previewFit(field, val, unit); save(); }
 function fitmentView(v) {
   const f = v.fitment;
-  const shown = fitCompareStock ? stockFitFor(v, f) : f;
+  const shown = shownFit(v);
   ensureFitmentAssets(v, shown);
   const m = fitMetrics(v, shown);
   const slider = (label, field, min, max, step, unit) => `<label class="mu">${label}: <b id="fit-val-${field}">${f[field]}${unit}</b>
@@ -1348,6 +1336,7 @@ function fitmentView(v) {
   const presets = v.fitmentPresets || [];
   const defaultPresets = DEFAULT_FIT_PRESETS.filter(p => p.match(v));
   const usePhoto = f.wheelMode !== 'proc' && !!wheelAssetFor(f);
+  const pal = FACTORY_COLORS.find(x => x.match(v));
   return `<div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Fitment — ${esc(v.name)}</h2>
     <button class="sec" onclick="toggleFitCompare()">${fitCompareStock ? 'Show setup' : 'Compare stock'}</button></div>
     ${stage || `<div id="fit-svg-wrap">${fitSvgMarkup(shown, m.tireDiaMm)}</div>`}
@@ -1363,8 +1352,8 @@ function fitmentView(v) {
       `<button class="chip ${f.rotorStyle === r ? 'on' : ''}" onclick="saveFit('rotorStyle','${r}')">${l}</button>`).join('')}</span></div>
     ${colors('body', ['#3a4149', '#15181d', '#e8e8e8', '#7a1f2b', '#1f3a6e', '#2e4a3a', '#c8ccd2'])}
     <div class="row" style="margin:6px 0"><span>${m.a ? `<button class="sec" onclick="saveFit('body','')">Stock paint</button> ` : ''}${v.photo ? '<button class="sec" onclick="samplePhotoColor()">Sample from hero photo</button>' : ''}</span></div>
-    ${(() => { const pal = FACTORY_COLORS.find(x => x.match(v)); return pal ? `<div class="mu">${pal.label}:</div><div class="chips">${pal.colors.map(([n, c]) =>
-      `<button class="chip ${f.body === c ? 'on' : ''}" onclick="saveFit('body','${c}')"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c};vertical-align:-2px"></span> ${n}</button>`).join('')}</div>` : ''; })()}
+    ${pal ? `<div class="mu">${pal.label}:</div><div class="chips">${pal.colors.map(([n, c]) =>
+      `<button class="chip ${f.body === c ? 'on' : ''}" onclick="saveFit('body','${c}')"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${c};vertical-align:-2px"></span> ${n}</button>`).join('')}</div>` : ''}
     ${slider('Wheel diameter', 'dia', 13, 22, 1, '″')}${slider('Wheel width', 'width', 5, 12, 0.5, '″')}
     ${slider('Offset', 'offset', -20, 70, 1, ' ET')}${slider('Tire width', 'tireW', 155, 355, 5, ' mm')}
     ${slider('Tire aspect', 'tireA', 25, 80, 5, '')}${slider('Drop', 'drop', -20, 80, 5, ' mm')}
@@ -1488,7 +1477,7 @@ const views = {
         const m = guide.find(m => m.name.toLowerCase() === r.name.toLowerCase() && !m.manualOnly);
         const note = !m ? (hasGuide && guide.length ? '<div class="mu">Not covered by the manufacturer schedule in Records.</div>' : '')
           : (m.mi !== r.mi || m.mo !== r.mo)
-            ? `<div style="color:var(--warn)">${hasGuide ? 'Records recommends' : 'Records estimate is'} every ${[m.mi && fmt(m.mi) + ' mi', m.mo && m.mo + ' mo'].filter(Boolean).join(' or ')} — your reminder is set to ${[r.mi && fmt(r.mi) + ' mi', r.mo && r.mo + ' mo'].filter(Boolean).join(' or ')}.</div>
+            ? `<div style="color:var(--warn)">${hasGuide ? 'Records recommends' : 'Records estimate is'} every ${fmtInterval(m.mi, m.mo)} — your reminder is set to ${fmtInterval(r.mi, r.mo)}.</div>
                <button class="sec" style="margin-top:6px" onclick="updateReminderInterval('${v.id}','${r.id}',${m.mi || 0},${m.mo || 0})">Use Records interval</button>`
             : '';
         return reminderCard(v, r, s, note);
@@ -1603,9 +1592,9 @@ const views = {
       ${v.vin ? `<div class="card"><div class="row"><h3>US NHTSA model/year recalls</h3><button class="sec" onclick="loadRecalls()">Refresh</button></div><div class="mu">This US model/year list does not determine whether your individual vehicle has an open recall. For Canadian vehicles, check with your manufacturer or Transport Canada.</div>${rc == null ? '<div class="mu">Not checked yet.</div>' : rc.length ? rc.map(r => `<div style="margin-top:6px"><b>${esc(r.Component)}</b> <span class="mu">${esc(r.NHTSACampaignNumber)}</span><div class="mu">${esc(r.Summary).slice(0, 220)}…</div></div>`).join('') : '<div class="mu">No US recalls found for this model/year.</div>'}</div>` : ''}
       ${(miata && (!v.miataUSMarket || !v.serviceSchedule)) || (sonic && (!v.sonicMarket || !v.sonicSchedule)) ? '<div class="card">Confirm the applicable market and choose a schedule above to see the intervals. Existing reminders are unchanged; review them after choosing.</div>' : ''}
       ${items.map(({ m, last, next, dueDays, reminder }) => `<div class="card"><div class="row"><h3>${esc(m.name)}</h3>${next != null ? `<span class="tag ${next - v.odo < 0 ? 'over' : next - v.odo < 3000 ? 'soon' : 'ok'}">${fmt(next)} mi</span>` : dueDays != null ? `<span class="tag ${dueDays < 0 ? 'over' : dueDays <= 30 ? 'soon' : 'ok'}">${dueDays < 0 ? -dueDays + ' days overdue' : dueDays + ' days left'}</span>` : !last ? '<span class="tag none">No history</span>' : ''}</div>
-        <div class="mu">${m.manualOnly ? 'See schedule details below' : 'Every ' + [m.mi && fmt(m.mi) + ' mi', m.mo && m.mo + ' mo'].filter(Boolean).join(' or ')}${last ? ' · last done at ' + fmt(last.odo) + ' mi' : ' · no record'}</div>
+        <div class="mu">${m.manualOnly ? 'See schedule details below' : 'Every ' + fmtInterval(m.mi, m.mo)}${last ? ' · last done at ' + fmt(last.odo) + ' mi' : ' · no record'}</div>
         ${m.note ? `<div>${esc(m.note)}</div>` : ''}
-        ${reminder ? `<div class="mu">Reminder active: every ${[reminder.mi && fmt(reminder.mi) + ' mi', reminder.mo && reminder.mo + ' mo'].filter(Boolean).join(' or ')}</div>${!m.manualOnly && (reminder.mi !== m.mi || reminder.mo !== m.mo) ? `<button class="sec" onclick="updateMile(${ML.indexOf(m)})">Update reminder to this interval</button>` : ''}` : m.manualOnly ? '<div class="mu">Set a custom reminder from the Log tab after checking the manual.</div>' : `<button class="sec" onclick="addMile(${ML.indexOf(m)})">Add reminder</button>`}
+        ${reminder ? `<div class="mu">Reminder active: every ${fmtInterval(reminder.mi, reminder.mo)}</div>${!m.manualOnly && (reminder.mi !== m.mi || reminder.mo !== m.mo) ? `<button class="sec" onclick="updateMile(${ML.indexOf(m)})">Update reminder to this interval</button>` : ''}` : m.manualOnly ? '<div class="mu">Set a custom reminder from the Log tab after checking the manual.</div>' : `<button class="sec" onclick="addMile(${ML.indexOf(m)})">Add reminder</button>`}
         <details><summary style="color:var(--ac);padding:6px 0">+ Add to history (past or present)</summary>
                   <form onsubmit="addPast(event,${ML.indexOf(m)})">
             <div class="grid"><input name="date" type="date" max="${today()}" required><input name="odo" type="text" inputmode="numeric" pattern="[0-9]+(,[0-9]{3})*" title="Enter mileage as whole numbers" oninput="formatMileage(this)" placeholder="Mileage" required></div>
@@ -1699,7 +1688,7 @@ function updateMile(i) {
 
 function addPast(e, i) {
   e.preventDefault();
-  const f = Object.fromEntries(new FormData(e.target)), v = veh(), m = getMilestones(veh())[i];
+  const f = Object.fromEntries(new FormData(e.target)), v = veh(), m = getMilestones(v)[i];
   const odo = parseMileage(f.odo);
   if (!f.date || f.date > today() || !(odo >= 0)) return toast('Enter a valid date (not in the future) and mileage.');
   v.logs.push({ id: uid(), type: m.name, date: f.date, odo, cost: '', parts: '', notes: f.notes });
@@ -1725,7 +1714,6 @@ function addLog(e) {
   save(); render();
 }
 function delLog(id) { if (confirm('Delete this record?')) { const v = veh(); v.logs = v.logs.filter(l => l.id !== id); save(); render(); } }
-
 
 let selTireId = null, selPos = null, swapFrom = null, editingTireId = null;
 function pickTire(id) { const t = veh().tires.find(x => x.id === id); selTireId = id; selPos = t && POS.includes(t.pos) ? t.pos : null; swapFrom = null; render(); }
@@ -1780,7 +1768,6 @@ function setPickChanged(sel) {
   if (sel.value === '__custom') custom.focus();
 }
 function resolveSetName(f) { return (f.setpick === '__custom' ? (f.setcustom || '') : (f.setpick || '')).trim(); }
-
 
 function toggleEditTire(id) { editingTireId = editingTireId === id ? null : id; render(); }
 function editTireForm(v, t) {
