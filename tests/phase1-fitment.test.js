@@ -161,7 +161,7 @@ test('photo wheel is default mode, maps styles to photo assets (dish stays proce
   assert.match(dishHtml, /id="fit-wr"[^>]*><svg viewBox="0 0 200 200"/);
 });
 
-test('caliper-white.webp renders behind photo wheel with color mask tint, front-trailing mirror, and rotor sizing', () => {
+test('3-layer wheel stack renders separate rotor.webp + tinted caliper-only-white.webp behind photo wheel', () => {
   const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' }, { style: 'six', wheelMode: 'photo', caliper: '#f5c518' });
   const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] });
   const html = app.run("(pitSection = 'fitment', views.tires(veh()))");
@@ -171,22 +171,63 @@ test('caliper-white.webp renders behind photo wheel with color mask tint, front-
   const wrBlock = html.slice(wrStart, wfStart);
   const wfBlock = html.slice(wfStart, bodyStart);
 
-  // Caliper layer appears BEFORE wheel img in both rear and front containers
-  assert.ok(wrBlock.indexOf('caliper-white.webp') > 0 && wrBlock.indexOf('caliper-white.webp') < wrBlock.indexOf('wheel-6spoke-bronze.webp'));
-  assert.ok(wfBlock.indexOf('caliper-white.webp') > 0 && wfBlock.indexOf('caliper-white.webp') < wfBlock.indexOf('wheel-6spoke-bronze.webp'));
-  // Tinted with selected caliper color via multiply + mask-image
-  assert.match(wrBlock, /background:#f5c518;mix-blend-mode:multiply/);
-  assert.match(wrBlock, /mask-image:url\(caliper-white\.webp\)/);
-  // Front trailing (mirrored scaleX(-1)), rear leading (unmirrored)
+  // Optional asset list uses split rotor.webp + caliper-only-white.webp (no combined caliper-white.webp)
+  const opt = app.run('OPTIONAL_FITMENT_ASSETS');
+  assert.ok(opt.includes('rotor.webp'));
+  assert.ok(opt.includes('caliper-only-white.webp'));
+  assert.ok(!opt.includes('caliper-white.webp'));
+  assert.doesNotMatch(html, /caliper-white\.webp/);
+
+  // Exact back-to-front 3-layer stack in both rear and front wheels: rotor -> caliper -> wheel photo
+  for (const [label, block] of [['rear', wrBlock], ['front', wfBlock]]) {
+    const rotIdx = block.indexOf('rotor.webp');
+    const calIdx = block.indexOf('caliper-only-white.webp');
+    const whlIdx = block.indexOf('wheel-6spoke-bronze.webp');
+    assert.ok(rotIdx > 0 && calIdx > rotIdx && whlIdx > calIdx, `${label}: expected rotor < caliper < wheel order`);
+    // Rotor layer has NO tint overlay, NO multiply blend, and NO mirror transform
+    const rotorSection = block.slice(block.indexOf('class="fit-rotor"'), block.indexOf('class="fit-cal"'));
+    assert.match(rotorSection, /src="rotor\.webp"/);
+    assert.doesNotMatch(rotorSection, /mix-blend-mode:multiply/);
+    assert.doesNotMatch(rotorSection, /#f5c518/);
+    assert.doesNotMatch(rotorSection, /scaleX\(-1\)/);
+    // Caliper layer is isolated and tints ONLY caliper-only-white.webp via multiply + mask (no clip-path hack)
+    const calSection = block.slice(block.indexOf('class="fit-cal"'), whlIdx);
+    assert.match(calSection, /isolation:isolate/);
+    assert.match(calSection, /background:#f5c518;mix-blend-mode:multiply/);
+    assert.match(calSection, /mask-image:url\(caliper-only-white\.webp\)/);
+    assert.match(calSection, /-webkit-mask-image:url\(caliper-only-white\.webp\)/);
+    assert.doesNotMatch(calSection, /clip-path:/);
+  }
+
+  // Front trailing (mirrored scaleX(-1) on caliper only), rear leading (unmirrored)
   assert.equal(app.run("caliperMirrorFor('front')"), true);
   assert.equal(app.run("caliperMirrorFor('rear')"), false);
-  assert.match(wfBlock, /transform:scaleX\(-1\)/);
-  assert.doesNotMatch(wrBlock, /transform:scaleX\(-1\)/);
-  // Rotor sizing scales proportionally with rotorMm / tireDiaMm
+  const wfCal = wfBlock.slice(wfBlock.indexOf('class="fit-cal"'), wfBlock.indexOf('wheel-6spoke-bronze.webp'));
+  const wrCal = wrBlock.slice(wrBlock.indexOf('class="fit-cal"'), wrBlock.indexOf('wheel-6spoke-bronze.webp'));
+  assert.match(wfCal, /transform:scaleX\(-1\)/);
+  assert.doesNotMatch(wrCal, /transform:scaleX\(-1\)/);
+
+  // White/silver caliper (#e8e8e8) skips tint overlay cleanly
+  app.raw("saveFit('caliper', '#e8e8e8')");
+  const whiteHtml = app.run('views.tires(veh())');
+  assert.match(whiteHtml, /class="fit-cal-tint"[^>]*background:transparent;mix-blend-mode:multiply;opacity:0;/);
+
+  // Rotor sizing scales proportionally with rotorMm / tireDiaMm and live previewFit resizes .fit-brake
   const rMiata = app.run("rotorSizePct({ dia: 15, tireW: 205, tireA: 50 }, 255)");
   const rGti = app.run("rotorSizePct({ dia: 18, tireW: 225, tireA: 40 }, 340)");
   assert.ok(rMiata >= 48 && rMiata <= 54, `expected Miata rotor % ~50.5, got ${rMiata}`);
   assert.ok(rGti > rMiata && rGti <= 68, `expected GTI rotor % > Miata, got ${rGti}`);
+  const resized = app.run(`(() => {
+    const brake = { style: {} };
+    const wEl = { style: {}, querySelector: sel => sel === '.fit-brake' ? brake : null };
+    const orig = document.querySelector;
+    document.querySelector = sel => sel === '#fit-wf' ? wEl : orig.call(document, sel);
+    previewFit('dia', 17, '″');
+    document.querySelector = orig;
+    return brake.style;
+  })()`);
+  assert.ok(resized.width && resized.width.endsWith('%') && resized.height === resized.width);
+  assert.ok(resized.left && resized.left === resized.top);
 });
 
 test('BODY_ASSETS calibration matches wheelbase/arch proportions and Miata defaults to reference setup', () => {
@@ -225,13 +266,29 @@ test('BODY_ASSETS calibration matches wheelbase/arch proportions and Miata defau
   assert.equal(byFile['body-sonic.webp'].wb, 2525);
 });
 
-test('graceful onerror fallbacks render procedural brake/wheel SVGs when upcoming photo assets are missing', () => {
+test('graceful onerror fallbacks render independent procedural rotor, caliper, and wheel SVGs when assets are missing', () => {
   const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' }, { style: 'five', wheelMode: 'photo', caliper: '#1f6fd7' });
   const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] });
-  const calSvg = app.run(`(() => { const p = { style: { transform: 'scaleX(-1)' }, innerHTML: '' }; caliperImgFallback({ parentElement: p }, 'front'); return { tf: p.style.transform, html: p.innerHTML }; })()`);
-  assert.equal(calSvg.tf, '');
-  assert.match(calSvg.html, /<svg viewBox="0 0 200 200"/);
-  assert.match(calSvg.html, /#1f6fd7/);
+  // Rotor fallback: metallic rotor SVG only (unaffected by caliper color)
+  const rotSvg = app.run(`(() => { const p = { innerHTML: '' }; rotorImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
+  assert.match(rotSvg, /<svg viewBox="0 0 200 200"/);
+  assert.match(rotSvg, /rot-front-rot/);
+  assert.doesNotMatch(rotSvg, /#1f6fd7/);
+  assert.doesNotMatch(rotSvg, /<path /);
+  // Caliper fallback: clears mirror transform and renders caliper-only SVG in selected color
+  const calFront = app.run(`(() => { const p = { style: { transform: 'scaleX(-1)' }, innerHTML: '' }; caliperImgFallback({ parentElement: p }, 'front'); return { tf: p.style.transform, html: p.innerHTML }; })()`);
+  assert.equal(calFront.tf, '');
+  assert.match(calFront.html, /<svg viewBox="0 0 200 200"/);
+  assert.match(calFront.html, /#1f6fd7/);
+  assert.doesNotMatch(calFront.html, /<circle /);
+  const calRear = app.run(`(() => { const p = { style: { transform: '' }, innerHTML: '' }; caliperImgFallback({ parentElement: p }, 'rear'); return p.innerHTML; })()`);
+  assert.match(calRear, /cal-rear-cal/);
+  // Front caliper sits on left (trailing, x < 100); rear sits on right (leading, x > 100)
+  const frontStartX = Number(calFront.html.match(/<path d="M([0-9.]+),/)[1]);
+  const rearStartX = Number(calRear.match(/<path d="M([0-9.]+),/)[1]);
+  assert.ok(frontStartX < 100, `expected front trailing caliper x < 100, got ${frontStartX}`);
+  assert.ok(rearStartX > 100, `expected rear leading caliper x > 100, got ${rearStartX}`);
+  // Wheel fallback: complete procedural wheel SVG
   const whlHtml = app.run(`(() => { const p = { id: 'fit-wf', innerHTML: '' }; wheelImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
   assert.match(whlHtml, /<svg viewBox="0 0 200 200"/);
   assert.match(whlHtml, /#1f6fd7/);

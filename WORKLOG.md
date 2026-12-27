@@ -31,6 +31,18 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
   - Body assets JPG→WebP; `tests/phase1-fitment.test.js`.
   - Test suite: **55/55 passing** (was 36).
 
+### Dec 27, 2026 (True 3-layer wheel stack: wheel / caliper / rotor)
+- **Split brake layers behind photo wheels (`app.js`):**
+  - Replaced combined `caliper-white.webp` (+ polygon `clip-path` workaround) with a true 3-layer stack inside each photo wheel container:
+    1. **Rotor layer (`.fit-rotor`)** — `rotor.webp` (metallic silver, never tinted, never mirrored).
+    2. **Caliper layer (`.fit-cal`)** — `caliper-only-white.webp` on top of the rotor, isolated (`isolation: isolate`), tinted exclusively via `mix-blend-mode: multiply` + `mask-image: url(caliper-only-white.webp)` (skipped on `#e8e8e8` white/silver), and mirrored (`scaleX(-1)`) on front axle only (front trailing 9 o'clock / rear leading 3 o'clock).
+    3. **Tire + wheel layer** — photo wheel asset (`wheel-*.webp` with transparent spoke windows) on top.
+  - Both brake layers share a `.fit-brake` sizing wrapper driven by `rotorSizePct(f, rotorMm)` (and updated in-place by `previewFit` during live slider drags).
+  - Updated `OPTIONAL_FITMENT_ASSETS` to warm `rotor.webp` and `caliper-only-white.webp` instead of `caliper-white.webp`.
+- **Independent graceful `onerror` SVG fallbacks:**
+  - Split `buildBrakeSvg` into `buildRotorSvg` (`rotorImgFallback`) and `buildCaliperSvg` (`caliperImgFallback`), so missing either asset falls back cleanly without disturbing the other layer or losing caliper tint/axle mirroring.
+- **Tests:** Updated `tests/phase1-fitment.test.js` for the 3-layer stack order, rotor tint isolation, live `.fit-brake` resizing, and independent rotor/caliper/wheel fallbacks (**59/59 passing**).
+
 ### Dec 27, 2026 (Fitment proportions + photo wheels)
 - **Calibrated `BODY_ASSETS` for Miata, GTI, and Sonic** against Josue's real NB Miata reference photo (white NB, 15x7.5 ET35, 205/50R15, bronze 6-spokes, ~30 mm drop):
   - **Measurement method:**
