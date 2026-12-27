@@ -31,6 +31,58 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
   - Body assets JPG→WebP; `tests/phase1-fitment.test.js`.
   - Test suite: **55/55 passing** (was 36).
 
+### Dec 27, 2026 (Text-encoded base64 `.js` asset modules + lazy loader)
+- **Switched fitment asset library from binary `.webp` files to text-encoded base64 `.js` modules (`assets/*.js`):**
+  - Committed all 15 generated modules (`body-miata/gti/sonic.js`, `mask-miata/gti/sonic.js`, 5 `wheel-*.js`, `rotor-blank.js`, `rotor-slotted.js`, `rotor.js`, `caliper-only-white.js`), each setting `window.GL_ASSETS['<name>'] = 'data:image/webp;base64,...'`, and removed all local `assets/*.webp` binary copies so agents can push asset changes through text-only git connectors with zero manual uploads.
+- **On-demand dynamic `<script>` lazy loader (`app.js`):**
+  - Added `assetModulePath`, `assetUrl`, `neededFitmentAssets`, `loadAssetModule`, and `ensureFitmentAssets` (with in-flight deduplication via `GL_ASSET_PENDING`, failure tracking via `GL_ASSET_FAILED`, and `online` retry).
+  - Zero asset JS is loaded on initial page load or when Experimental is off; when Fitment opens, only the modules needed for the selected car (`body` + `mask`) and active wheel/brake selection (`wheel`, `rotor`, `caliper`) are injected dynamically via `<script>`, cached in `window.GL_ASSETS`, and trigger `render()` when loaded.
+  - Resolved all fitment `<img>` `src` and CSS `mask-image` / `-webkit-mask-image` URLs through `GL_ASSETS` data URIs, while preserving procedural SVG fallbacks (`bodyImgFallback`, `wheelImgFallback`, `rotorImgFallback`, `caliperImgFallback`, plus immediate SVG fallback when a module fails to load).
+- **Service Worker & docs:**
+  - Updated `sw.js` cache to `garagelog-v8`, added runtime cache-first/SWR caching for `assets/*.js` (`ASSET_RE`), and removed `.webp` precache/warming references (`FITMENT_ASSETS`, `OPTIONAL_FITMENT_ASSETS`, `warmFitmentAssets`, and `webp` from `IMG_RE`).
+  - Rewrote `assets/README.md` to document the base64 `.js` module format, Node encoding workflow, naming conventions, and how agents add and register assets.
+- **Tests:** Updated `tests/audit-and-perf.test.js` and `tests/phase1-fitment.test.js` for the 15 `.js` asset modules, `GL_ASSETS` data URI resolution, lazy `<script>` injection/caching/re-render/failure fallbacks, no initial-load asset scripts, and `sw.js` `garagelog-v8` runtime caching (**62/62 passing**).
+
+### Dec 27, 2026 (Sonic sedan recalibration + Blue Topaz paint mask)
+- **Recalibrated Sonic `BODY_ASSETS` for the 2013 Sonic Sedan in Blue Topaz (`app.js`):**
+  - Verified 2013 Chevrolet Sonic Sedan real-world dimensions: length `4397 mm` (173.1 in; up from 4039 mm hatchback) and wheelbase `2525 mm` (99.4 in; shared GM T300 platform wheelbase with hatchback).
+  - Measured sedan arch cutouts directly from the new `1100x622` Blue Topaz sedan cutout (`lenPx = 893`, `wbPx = 551.4`, `archW = 164.0`, `apexR = 349`, `apexF = 340`, `y_top = 344.5`) using the same wheelbase + arch-fill (`0.875`) method as Miata/GTI:
+    - `baseColor`: `#c9ced4` → `#1d4e6e` (matches `'Blue Topaz'` in `FACTORY_COLORS` so native sedan renders untinted).
+    - `rear`: `20.00` → `26.60`, `front`: `78.14` → `76.72`, `cy`: `69.12` → `68.33`, `dia`: `14.95` → `12.82`, `len`: `4039` → `4397`, `wb`: `2525`.
+- **Regenerated `assets/mask-sonic.webp` and finalized `assets/body-sonic.webp` alpha locally:**
+  - Built `assets/mask-sonic.webp` (`1100x622` RGBA WebP, white RGB + anti-aliased alpha) isolating Blue Topaz painted body panels & mirror cap while excluding glass, B-pillar, chrome beltline strip, mirror base, taillight, headlight, black fog bezel, and wheel arches.
+  - Also converted the new `assets/body-sonic.webp` from opaque RGB (`#0b0809` background) to RGBA with transparent exterior and clean arch cutouts (trimming dark inner wheel-well liner shadows) so wheels render behind `#fit-body` and tuck naturally under the fenders. Both local WebPs in `assets/` are ready to hand to Josue for upload.
+- **Tests:** Updated `tests/phase1-fitment.test.js` for the sedan `BODY_ASSETS` calibration, `len: 4397`, `baseColor: '#1d4e6e'`, and untinted Blue Topaz rendering (**60/60 passing**).
+
+### Dec 27, 2026 (Move fitment assets into `assets/` library folder)
+- **Asset library folder (`assets/`):**
+  - Moved tracked fitment WebPs (`body-*.webp`, `mask-*.webp`, `wheel-6spoke-bronze.webp`, `wheel-split5-bronze.webp`) into `assets/` while keeping PWA icons and `manifest.json` in repo root.
+  - Updated all fitment asset references in `app.js` (`FITMENT_ASSETS`, `OPTIONAL_FITMENT_ASSETS`, `BODY_ASSETS`, `WHEEL_PHOTO_MAP`, `ROTOR_ASSETS`, `CALIPER_ASSET`, and the `mask-image` / `-webkit-mask-image` URLs driven by `CALIPER_ASSET` and `a.mask`) to `assets/...`.
+  - Bumped Service Worker cache version to `garagelog-v7` in `sw.js` and `warmFitmentAssets()` in `app.js`.
+  - Added `assets/README.md` documenting naming conventions, image specs (`520px` straight-on circular alpha for wheels/rotors/calipers; `1100x622` wheels-removed side profiles + paint masks for bodies), and how to add and register new assets in `app.js`.
+  - **GitHub migration note:** Existing root fitment assets (including any loose optional wheel/rotor/caliper WebPs uploaded to root on GitHub) must be moved into `assets/` on GitHub — Josue drags the `assets/` folder in, and old root copies can be deleted.
+- **Tests:** Updated `tests/audit-and-perf.test.js` and `tests/phase1-fitment.test.js` to assert `assets/` paths, on-disk presence of tracked assets, root location of app icons/manifest, and `garagelog-v7` cache bump (**60/60 passing**).
+
+### Dec 27, 2026 (Rotor style selector: Blank / Slotted / Drilled)
+- **Per-car rotor style selector (`app.js`):**
+  - Added `rotorStyle` (`'blank' | 'slotted' | 'drilled'`) to per-car fitment state with `normalizeDb` validation (and preset save/load support), defaulting to `'slotted'` for the 2001 Miata reference setup (`MIATA_REF_FIT`) and `'blank'` for all other cars.
+  - Added Blank / Slotted / Drilled chips in Fitment controls (`fitmentView`) alongside brake/caliper options.
+  - Mapped rotor styles via `ROTOR_ASSETS` (`blank` → `rotor-blank.webp`, `slotted` → `rotor-slotted.webp`, `drilled` → `rotor.webp`) and added `rotor-slotted.webp` + `rotor-blank.webp` to `OPTIONAL_FITMENT_ASSETS`.
+  - Updated `rotorLayerHtml`, `buildRotorSvg` / `rotorImgFallback`, and procedural `buildWheelSvg` (via shared `rotorDetailSvg`) so both photo rotor layers and `onerror`/parametric SVGs reflect the selected rotor style while keeping layer order, rotor tint isolation, sizing, and live `previewFit` `.fit-brake` updates intact.
+- **Tests:** Updated and expanded `tests/phase1-fitment.test.js` with coverage for rotor style chips, asset swapping, `normalizeDb` defaults/validation, per-car persistence, presets, and style-aware procedural rotor fallbacks (**60/60 passing**).
+
+### Dec 27, 2026 (True 3-layer wheel stack: wheel / caliper / rotor)
+- **Split brake layers behind photo wheels (`app.js`):**
+  - Replaced combined `caliper-white.webp` (+ polygon `clip-path` workaround) with a true 3-layer stack inside each photo wheel container:
+    1. **Rotor layer (`.fit-rotor`)** — `rotor.webp` (metallic silver, never tinted, never mirrored).
+    2. **Caliper layer (`.fit-cal`)** — `caliper-only-white.webp` on top of the rotor, isolated (`isolation: isolate`), tinted exclusively via `mix-blend-mode: multiply` + `mask-image: url(caliper-only-white.webp)` (skipped on `#e8e8e8` white/silver), and mirrored (`scaleX(-1)`) on front axle only (front trailing 9 o'clock / rear leading 3 o'clock).
+    3. **Tire + wheel layer** — photo wheel asset (`wheel-*.webp` with transparent spoke windows) on top.
+  - Both brake layers share a `.fit-brake` sizing wrapper driven by `rotorSizePct(f, rotorMm)` (and updated in-place by `previewFit` during live slider drags).
+  - Updated `OPTIONAL_FITMENT_ASSETS` to warm `rotor.webp` and `caliper-only-white.webp` instead of `caliper-white.webp`.
+- **Independent graceful `onerror` SVG fallbacks:**
+  - Split `buildBrakeSvg` into `buildRotorSvg` (`rotorImgFallback`) and `buildCaliperSvg` (`caliperImgFallback`), so missing either asset falls back cleanly without disturbing the other layer or losing caliper tint/axle mirroring.
+- **Tests:** Updated `tests/phase1-fitment.test.js` for the 3-layer stack order, rotor tint isolation, live `.fit-brake` resizing, and independent rotor/caliper/wheel fallbacks (**59/59 passing**).
+
 ### Dec 27, 2026 (Fitment proportions + photo wheels)
 - **Calibrated `BODY_ASSETS` for Miata, GTI, and Sonic** against Josue's real NB Miata reference photo (white NB, 15x7.5 ET35, 205/50R15, bronze 6-spokes, ~30 mm drop):
   - **Measurement method:**
