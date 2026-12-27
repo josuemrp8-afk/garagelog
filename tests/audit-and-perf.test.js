@@ -49,12 +49,20 @@ test('fitment asset paths point to existing repo-root files (no assets/ prefix)'
   const { run } = loadApp();
   const bodyFiles = run('BODY_ASSETS.map(a => a.file)');
   const fitAssets = run('FITMENT_ASSETS');
+  const optAssets = run('OPTIONAL_FITMENT_ASSETS');
   for (const f of [...bodyFiles, ...fitAssets]) {
     assert.ok(!f.startsWith('assets/'), `unexpected assets/ prefix: ${f}`);
     assert.ok(fs.existsSync(path.join(ROOT, f)), `missing asset file on disk: ${f}`);
   }
+  for (const f of optAssets) {
+    assert.ok(!f.startsWith('assets/'), `unexpected assets/ prefix: ${f}`);
+  }
+  assert.equal(run("wheelAssetFor({ style: 'six' })"), 'wheel-6spoke-bronze.webp');
   assert.equal(run("wheelAssetFor({ style: 'split5' })"), 'wheel-split5-bronze.webp');
-  assert.equal(run("wheelAssetFor({ style: 'five' })"), 'wheel-6spoke-bronze.webp');
+  assert.equal(run("wheelAssetFor({ style: 'five' })"), 'wheel-5spoke-silver.webp');
+  assert.equal(run("wheelAssetFor({ style: 'mesh' })"), 'wheel-mesh-gunmetal.webp');
+  assert.equal(run("wheelAssetFor({ style: 'multi' })"), 'wheel-multi-white.webp');
+  assert.equal(run("wheelAssetFor({ style: 'dish' })"), null);
   // Rendered stage uses root-relative WebP and body JPEG
   const db = {
     sel: 'm1', tab: 'tires', experimental: true, ts: 1,
@@ -204,9 +212,9 @@ test('nextUpFor picks earliest due reminder for a single vehicle', () => {
   assert.equal(run('nextUpFor(veh()).r.name'), 'Coolant');
 });
 
-test('sw.js bumps cache to v5 with image caching and index.html has mobile-web-app-capable', () => {
+test('sw.js bumps cache to v6 with image caching and index.html has mobile-web-app-capable', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /garagelog-v5/);
+  assert.match(sw, /garagelog-v6/);
   assert.match(sw, /icon-maskable-512\.png/);
   assert.match(sw, /IMG_RE/);
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');

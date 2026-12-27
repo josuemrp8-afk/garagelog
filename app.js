@@ -339,26 +339,28 @@ function normalizeDb(d) {
       v.brakes[ax] = { name: String(a.name || ''), date: String(a.date || ''), odo: +a.odo || 0 };
     }
     v.brakes.fluid = { type: String(b.fluid?.type || ''), date: String(b.fluid?.date || '') };
-    const normFit = raw => {
+    const fitDflt = is2001Miata(v) ? MIATA_REF_FIT : null;
+    const normFit = (raw, useDflt = true) => {
       const f = raw && typeof raw === 'object' ? raw : {};
+      const df = useDflt && fitDflt ? fitDflt : null;
       const num = (x, lo, hi, dflt) => isNaN(+x) || x == null ? dflt : Math.max(lo, Math.min(hi, +x));
       const optNum = (x, lo, hi) => x == null || x === '' || isNaN(+x) ? null : Math.max(lo, Math.min(hi, +x));
       const hex = (x, dflt) => /^#[0-9a-f]{6}$/i.test(x || '') ? x : dflt;
       return {
-        profile: ['coupe', 'hatch', 'sedan'].includes(f.profile) ? f.profile : 'coupe',
-        style: ['five', 'six', 'split5', 'mesh', 'multi', 'dish'].includes(f.style) ? f.style : 'split5',
-        wheelMode: f.wheelMode === 'photo' ? 'photo' : 'proc',
-        finish: hex(f.finish, '#b08d57'), caliper: hex(f.caliper, '#d7263d'), body: f.body === '' ? '' : hex(f.body, ''),
-        dia: num(f.dia, 13, 22, 15), width: num(f.width, 5, 12, 8), offset: num(f.offset, -20, 70, 35),
-        tireW: num(f.tireW, 155, 355, 205), tireA: num(f.tireA, 25, 80, 50), drop: num(f.drop, -20, 80, 25),
+        profile: ['coupe', 'hatch', 'sedan'].includes(f.profile) ? f.profile : (df ? df.profile : 'coupe'),
+        style: ['five', 'six', 'split5', 'mesh', 'multi', 'dish'].includes(f.style) ? f.style : (df ? df.style : 'split5'),
+        wheelMode: f.wheelMode === 'proc' ? 'proc' : 'photo',
+        finish: hex(f.finish, df ? df.finish : '#b08d57'), caliper: hex(f.caliper, df ? df.caliper : '#d7263d'), body: f.body === '' ? '' : hex(f.body, ''),
+        dia: num(f.dia, 13, 22, df ? df.dia : 15), width: num(f.width, 5, 12, df ? df.width : 8), offset: num(f.offset, -20, 70, df ? df.offset : 35),
+        tireW: num(f.tireW, 155, 355, df ? df.tireW : 205), tireA: num(f.tireA, 25, 80, df ? df.tireA : 50), drop: num(f.drop, -20, 80, df ? df.drop : 25),
         pinchF: optNum(f.pinchF, 50, 260), pinchR: optNum(f.pinchR, 50, 260)
       };
     };
-    v.fitment = normFit(v.fitment);
+    v.fitment = normFit(v.fitment, true);
     v.fitmentPresets = (Array.isArray(v.fitmentPresets) ? v.fitmentPresets : [])
       .filter(p => p && typeof p === 'object' && String(p.name || '').trim())
       .slice(0, 12)
-      .map(p => ({ id: safeId(p.id), name: String(p.name).trim().slice(0, 40), fit: normFit(p.fit) }));
+      .map(p => ({ id: safeId(p.id), name: String(p.name).trim().slice(0, 40), fit: normFit(p.fit, false) }));
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
     for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; r.guide = /^https?:\/\//i.test(r.guide || '') ? String(r.guide) : ''; }
     v.checks = v.checks.filter(c => c && typeof c === 'object').map(c => ({ id: safeId(c.id), text: String(c.text || ''), done: !!c.done })).filter(c => c.text);
@@ -703,9 +705,28 @@ function brakesView(v) {
 }
 // ---- Phase 1 fitment visualizer (experimental, opt-in) ----
 const FITMENT_ASSETS = ['body-miata.webp', 'mask-miata.webp', 'body-gti.webp', 'mask-gti.webp', 'body-sonic.webp', 'mask-sonic.webp', 'wheel-6spoke-bronze.webp', 'wheel-split5-bronze.webp'];
+const OPTIONAL_FITMENT_ASSETS = ['wheel-5spoke-silver.webp', 'wheel-mesh-gunmetal.webp', 'wheel-multi-white.webp', 'caliper-white.webp'];
+const MIATA_REF_FIT = {
+  profile: 'coupe', style: 'six', wheelMode: 'photo',
+  finish: '#b08d57', caliper: '#d7263d', body: '',
+  dia: 15, width: 7.5, offset: 35, tireW: 205, tireA: 50, drop: 30,
+  pinchF: null, pinchR: null
+};
+const DEFAULT_FIT_PRESETS = [
+  { id: 'miata-ref', match: v => is2001Miata(v), name: 'NB ref · 15x7.5 ET35', fit: MIATA_REF_FIT }
+];
+const WHEEL_PHOTO_MAP = {
+  six:    { file: 'wheel-6spoke-bronze.webp', baseFinish: '#b08d57', scale: 1.061 },
+  split5: { file: 'wheel-split5-bronze.webp', baseFinish: '#b08d57', scale: 1.061 },
+  five:   { file: 'wheel-5spoke-silver.webp', baseFinish: '#c0c6ce', scale: 1.0 },
+  mesh:   { file: 'wheel-mesh-gunmetal.webp', baseFinish: '#4a5058', scale: 1.0 },
+  multi:  { file: 'wheel-multi-white.webp',   baseFinish: '#f2f2f2', scale: 1.0 }
+};
+const CALIPER_ASSET = 'caliper-white.webp';
+const CALIPER_ASSET_SIDE = 'right'; // 'right' (3 o'clock): mirror front (trailing=9), keep rear (leading=3)
 function warmFitmentAssets() {
   if (typeof caches === 'undefined' || !location.protocol.startsWith('http')) return;
-  caches.open('garagelog-v5').then(c => Promise.allSettled(FITMENT_ASSETS.map(f => c.add(f)))).catch(() => {});
+  caches.open('garagelog-v6').then(c => Promise.allSettled([...FITMENT_ASSETS, ...OPTIONAL_FITMENT_ASSETS].map(f => c.add(f)))).catch(() => {});
 }
 let fitCompareStock = false;
 function setExperimental(on) { db.experimental = on; saveLocal(); if (on) warmFitmentAssets(); render(); }
@@ -730,6 +751,13 @@ function saveFitPreset() {
 }
 function loadFitPreset(id) {
   const v = veh(), p = (v?.fitmentPresets || []).find(x => x.id === id);
+  if (!p) return;
+  fitCompareStock = false;
+  v.fitment = { ...v.fitment, ...p.fit };
+  save(); render();
+}
+function loadDefaultFitPreset(id) {
+  const v = veh(), p = DEFAULT_FIT_PRESETS.find(x => x.id === id && x.match(v));
   if (!p) return;
   fitCompareStock = false;
   v.fitment = { ...v.fitment, ...p.fit };
@@ -889,18 +917,18 @@ function samplePhotoColor() {
   };
   img.src = v.photo;
 }
-// Arch centers & wheel scale measured directly from the 1100x622 studio cutouts.
+// Arch centers & wheel scale calibrated from 1100x622 studio cutouts + real Miata reference (wb + arch-fill method).
 const BODY_ASSETS = [
   { match: v => is2001Miata(v), file: 'body-miata.webp', mask: 'mask-miata.webp', baseColor: '#f4f4f4',
-    rear: 21.14, front: 80.36, cy: 63.92, dia: 14.11, stockDia: 586, len: 3945,
+    rear: 20.95, front: 80.55, cy: 65.80, dia: 15.65, stockDia: 586, len: 3945, wb: 2265,
     stockW: 6, stockET: 40, stockTireW: 195, stockTireA: 50, stockWheelDia: 15,
     lug: 4, frontRotorMm: 255, rearRotorMm: 251, stockPinchMm: 140 },
   { match: v => canConfirm2023Gti(v), file: 'body-gti.webp', mask: 'mask-gti.webp', baseColor: '#8b9299',
-    rear: 21.14, front: 78.55, cy: 66.88, dia: 13.50, stockDia: 637, len: 4287,
+    rear: 20.98, front: 78.64, cy: 67.59, dia: 14.04, stockDia: 637, len: 4287, wb: 2631,
     stockW: 7.5, stockET: 51, stockTireW: 225, stockTireA: 40, stockWheelDia: 18,
     lug: 5, frontRotorMm: 340, rearRotorMm: 310, stockPinchMm: 145 },
   { match: v => is2013SonicModel(v), file: 'body-sonic.webp', mask: 'mask-sonic.webp', baseColor: '#c9ced4',
-    rear: 20.18, front: 77.95, cy: 67.85, dia: 13.85, stockDia: 634, len: 4039,
+    rear: 20.00, front: 78.14, cy: 69.12, dia: 14.95, stockDia: 634, len: 4039, wb: 2525,
     stockW: 6, stockET: 39, stockTireW: 195, stockTireA: 65, stockWheelDia: 15,
     lug: 5, frontRotorMm: 276, rearRotorMm: 230, stockPinchMm: 155 }
 ];
@@ -909,7 +937,105 @@ const PROFILE_SPECS = {
   hatch: { len: 4287, hgt: 1475, wb: 2630, frontOver: 860, stockDia: 637, stockW: 7.5, stockET: 50, stockTireW: 225, stockTireA: 40, stockWheelDia: 18, lug: 5, frontRotorMm: 340, rearRotorMm: 310, stockPinchMm: 145 },
   sedan: { len: 4520, hgt: 1460, wb: 2700, frontOver: 920, stockDia: 650, stockW: 7, stockET: 45, stockTireW: 215, stockTireA: 55, stockWheelDia: 17, lug: 5, frontRotorMm: 300, rearRotorMm: 270, stockPinchMm: 150 }
 };
-const wheelAssetFor = f => f.style === 'split5' ? 'wheel-split5-bronze.webp' : 'wheel-6spoke-bronze.webp';
+const wheelAssetFor = f => WHEEL_PHOTO_MAP[f?.style]?.file || null;
+function wheelFinishFilter(style, finish) {
+  const meta = WHEEL_PHOTO_MAP[style];
+  if (!meta || !finish) return 'none';
+  const fin = finish.toLowerCase(), base = meta.baseFinish.toLowerCase();
+  if (fin === base) return 'none';
+  const table = {
+    '#b08d57': {
+      '#c0c6ce': 'saturate(0.08) brightness(1.22) contrast(1.05)',
+      '#15181d': 'saturate(0.12) brightness(0.45) contrast(1.32)',
+      '#4a5058': 'saturate(0.12) brightness(0.76) contrast(1.12)',
+      '#f2f2f2': 'saturate(0.05) brightness(1.55) contrast(0.95)',
+      '#7a1f2b': 'hue-rotate(-36deg) saturate(1.55) brightness(0.78)'
+    },
+    '#c0c6ce': {
+      '#b08d57': 'sepia(0.75) saturate(1.60) hue-rotate(-10deg) brightness(0.88)',
+      '#15181d': 'saturate(0.12) brightness(0.45) contrast(1.32)',
+      '#4a5058': 'saturate(0.12) brightness(0.68) contrast(1.15)',
+      '#f2f2f2': 'saturate(0.05) brightness(1.30) contrast(0.95)',
+      '#7a1f2b': 'sepia(1) hue-rotate(-52deg) saturate(3.0) brightness(0.68)'
+    },
+    '#4a5058': {
+      '#b08d57': 'sepia(0.78) saturate(1.75) hue-rotate(-10deg) brightness(1.18)',
+      '#c0c6ce': 'saturate(0.10) brightness(1.38) contrast(1.02)',
+      '#15181d': 'saturate(0.10) brightness(0.62) contrast(1.25)',
+      '#f2f2f2': 'saturate(0.05) brightness(1.75) contrast(0.92)',
+      '#7a1f2b': 'sepia(1) hue-rotate(-52deg) saturate(3.2) brightness(0.88)'
+    },
+    '#f2f2f2': {
+      '#b08d57': 'sepia(0.78) saturate(1.65) hue-rotate(-10deg) brightness(0.76)',
+      '#c0c6ce': 'saturate(0.08) brightness(0.84) contrast(1.08)',
+      '#15181d': 'saturate(0.12) brightness(0.42) contrast(1.32)',
+      '#4a5058': 'saturate(0.10) brightness(0.56) contrast(1.20)',
+      '#7a1f2b': 'sepia(1) hue-rotate(-52deg) saturate(3.0) brightness(0.58)'
+    }
+  };
+  return table[base]?.[fin] || 'none';
+}
+function rotorSizePct(f, rotorMm) {
+  const tireDiaMm = f.dia * 25.4 + 2 * f.tireW * f.tireA / 100;
+  return Math.max(44, Math.min(68, (rotorMm / tireDiaMm) * 116));
+}
+function caliperMirrorFor(axle) {
+  // Front caliper sits trailing (left / 9 o'clock); rear sits leading (right / 3 o'clock).
+  return (axle === 'front' ? 'left' : 'right') !== CALIPER_ASSET_SIDE;
+}
+function buildBrakeSvg(caliperHex, axle) {
+  const cal = caliperHex || '#d7263d';
+  const calHi = shadeHex(cal, 38), calLo = shadeHex(cal, -42);
+  const calAngle = axle === 'front' ? 180 : 0;
+  const polar = (r, deg) => [100 + Math.cos(deg * Math.PI / 180) * r, 100 + Math.sin(deg * Math.PI / 180) * r];
+  const [c1x, c1y] = polar(96, calAngle - 30), [c2x, c2y] = polar(96, calAngle + 30);
+  const [c3x, c3y] = polar(58, calAngle + 25), [c4x, c4y] = polar(58, calAngle - 25);
+  const calPath = `M${c1x.toFixed(1)},${c1y.toFixed(1)} A96,96 0 0 1 ${c2x.toFixed(1)},${c2y.toFixed(1)} L${c3x.toFixed(1)},${c3y.toFixed(1)} A58,58 0 0 0 ${c4x.toFixed(1)},${c4y.toFixed(1)} Z`;
+  let slots = '';
+  for (let i = 0; i < 6; i++) {
+    const [s1x, s1y] = polar(52, i * 60 + 18), [s2x, s2y] = polar(86, i * 60 + 32);
+    slots += `<line x1="${s1x.toFixed(1)}" y1="${s1y.toFixed(1)}" x2="${s2x.toFixed(1)}" y2="${s2y.toFixed(1)}" stroke="rgba(25,30,36,.48)" stroke-width="2"/>`;
+  }
+  const gid = 'bk-' + axle;
+  return `<svg viewBox="0 0 200 200" style="width:100%;height:100%;display:block" aria-hidden="true">
+    <defs>
+      <radialGradient id="${gid}-rot" cx="42%" cy="38%" r="65%"><stop offset="0%" stop-color="#c4ccd6"/><stop offset="55%" stop-color="#848d99"/><stop offset="100%" stop-color="#505862"/></radialGradient>
+      <linearGradient id="${gid}-cal" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${calHi}"/><stop offset="55%" stop-color="${cal}"/><stop offset="100%" stop-color="${calLo}"/></linearGradient>
+    </defs>
+    <circle cx="100" cy="100" r="90" fill="url(#${gid}-rot)" stroke="#3e454e" stroke-width="2"/>
+    ${slots}
+    <circle cx="100" cy="100" r="42" fill="#252a32" stroke="#181c22" stroke-width="2"/>
+    <path d="${calPath}" fill="url(#${gid}-cal)" stroke="rgba(0,0,0,.45)" stroke-width="2"/>
+  </svg>`;
+}
+function caliperImgFallback(img, axle) {
+  const wrap = img && img.parentElement;
+  if (!wrap) return;
+  wrap.style.transform = '';
+  const f = veh()?.fitment || {};
+  wrap.innerHTML = buildBrakeSvg(f.caliper || '#d7263d', axle);
+}
+function wheelImgFallback(img, axle) {
+  const wrap = img && img.parentElement;
+  const v = veh();
+  if (!wrap || !v) return;
+  const f = fitCompareStock ? stockFitFor(v, v.fitment) : v.fitment;
+  const a = BODY_ASSETS.find(x => x.match(v));
+  wrap.innerHTML = buildWheelSvg(f, { id: wrap.id || axle, axle, lug: a?.lug || 5, rotorMm: axle === 'front' ? a?.frontRotorMm : a?.rearRotorMm });
+}
+function caliperLayerHtml(f, axle, rotorMm) {
+  const pct = rotorSizePct(f, rotorMm);
+  const off = ((100 - pct) / 2).toFixed(2);
+  const tf = caliperMirrorFor(axle) ? 'transform:scaleX(-1);' : '';
+  const showTint = f.caliper && f.caliper.toLowerCase() !== '#e8e8e8';
+  const calClip = CALIPER_ASSET_SIDE === 'right'
+    ? 'polygon(56% 12%,100% 4%,100% 96%,56% 88%)'
+    : 'polygon(0% 4%,44% 12%,44% 88%,0% 96%)';
+  return `<div class="fit-cal" data-axle="${axle}" style="position:absolute;left:${off}%;top:${off}%;width:${pct.toFixed(2)}%;height:${pct.toFixed(2)}%;isolation:isolate;${tf}pointer-events:none">
+    <img src="${CALIPER_ASSET}" alt="" style="position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:50%" onerror="caliperImgFallback(this,'${axle}')">
+    <div class="fit-cal-tint" style="position:absolute;inset:0;background:${showTint ? f.caliper : 'transparent'};mix-blend-mode:multiply;opacity:${showTint ? 0.92 : 0};-webkit-mask-image:url(${CALIPER_ASSET});mask-image:url(${CALIPER_ASSET});-webkit-mask-size:100% 100%;mask-size:100% 100%;clip-path:${calClip}"></div>
+  </div>`;
+}
 function stockFitFor(v, f) {
   const base = BODY_ASSETS.find(x => x.match(v)) || PROFILE_SPECS[f.profile] || PROFILE_SPECS.coupe;
   return { ...f, dia: base.stockWheelDia, width: base.stockW, offset: base.stockET, tireW: base.stockTireW, tireA: base.stockTireA, drop: 0, pinchF: null, pinchR: null, body: '' };
@@ -925,7 +1051,7 @@ function fitMetrics(v, f) {
   const dropF = f.pinchF != null ? base.stockPinchMm - f.pinchF : f.drop;
   const dropR = f.pinchR != null ? base.stockPinchMm - f.pinchR : f.drop;
   const dropAvg = (dropF + dropR) / 2;
-  const wbMm = a ? ((a.front - a.rear) / 100) * a.len : base.wb;
+  const wbMm = a ? a.wb : base.wb;
   const rakeDeg = Math.max(-3, Math.min(3, Math.atan2(dropF - dropR, wbMm) * 180 / Math.PI));
   const archGapDelta = Math.round(-dropAvg - (tireDiaMm - base.stockDia) / 2);
   return { a, base, tireDiaMm, sidewallMm, speedoPct, poke, inner, dropF, dropR, dropAvg, rakeDeg, archGapDelta };
@@ -949,13 +1075,22 @@ function fitmentStage(v, f, m) {
   const a = m.a;
   if (!a) return null;
   const g = stageGeometry(a, m);
-  const wSrc = wheelAssetFor(f);
+  const wMeta = WHEEL_PHOTO_MAP[f.style] || null;
+  const usePhoto = f.wheelMode !== 'proc' && !!wMeta;
+  const wFilter = usePhoto ? wheelFinishFilter(f.style, f.finish) : 'none';
   const wheelNode = (id, cx, axle) => {
-    const pos = `position:absolute;width:${g.wPct.toFixed(3)}%;aspect-ratio:1/1;left:${(cx - g.wPct / 2).toFixed(3)}%;top:${g.wheelTop.toFixed(3)}%`;
-    if (f.wheelMode === 'photo') {
-      return `<div id="${id}" style="${pos}"><img src="${wSrc}" alt="" style="width:100%;height:100%;display:block;border-radius:50%"></div>`;
+    const pos = `position:absolute;width:${g.wPct.toFixed(3)}%;aspect-ratio:1/1;left:${(cx - g.wPct / 2).toFixed(3)}%;top:${g.wheelTop.toFixed(3)}%;border-radius:50%;overflow:hidden`;
+    const rotorMm = axle === 'front' ? a.frontRotorMm : a.rearRotorMm;
+    if (usePhoto) {
+      const scaleCss = wMeta.scale !== 1 ? `transform:scale(${wMeta.scale});` : '';
+      const filterCss = wFilter !== 'none' ? `filter:${wFilter};` : '';
+      return `<div id="${id}" style="${pos}">
+        <div style="position:absolute;inset:12%;border-radius:50%;background:radial-gradient(circle,#11151b 0%,#080a0d 85%)"></div>
+        ${caliperLayerHtml(f, axle, rotorMm)}
+        <img src="${wMeta.file}" alt="" style="position:relative;width:100%;height:100%;display:block;border-radius:50%;${scaleCss}${filterCss}" onerror="wheelImgFallback(this,'${axle}')">
+      </div>`;
     }
-    return `<div id="${id}" style="${pos}">${buildWheelSvg(f, { id, axle, lug: a.lug, rotorMm: axle === 'front' ? a.frontRotorMm : a.rearRotorMm })}</div>`;
+    return `<div id="${id}" style="${pos}">${buildWheelSvg(f, { id, axle, lug: a.lug, rotorMm })}</div>`;
   };
   const showPaint = f.body && f.body.toLowerCase() !== a.baseColor.toLowerCase();
   const floorTop = Math.max(0, g.groundY - 2).toFixed(2);
@@ -1038,8 +1173,20 @@ function previewFit(field, val, unit = '') {
         el.style.left = (cx - g.wPct / 2).toFixed(3) + '%';
         el.style.top = g.wheelTop.toFixed(3) + '%';
       }
-      if (f.wheelMode !== 'photo' && ['dia', 'tireW', 'tireA'].includes(field) && 'innerHTML' in el) {
-        el.innerHTML = buildWheelSvg(f, { id: el.id || axle, axle, lug: a.lug, rotorMm: axle === 'front' ? a.frontRotorMm : a.rearRotorMm });
+      const rotorMm = axle === 'front' ? a.frontRotorMm : a.rearRotorMm;
+      const isPhoto = f.wheelMode !== 'proc' && !!wheelAssetFor(f);
+      if (isPhoto && ['dia', 'tireW', 'tireA'].includes(field) && el.querySelector) {
+        const cal = el.querySelector('.fit-cal');
+        if (cal && cal.style) {
+          const pct = rotorSizePct(f, rotorMm);
+          const off = ((100 - pct) / 2).toFixed(2) + '%';
+          cal.style.width = pct.toFixed(2) + '%';
+          cal.style.height = pct.toFixed(2) + '%';
+          cal.style.left = off;
+          cal.style.top = off;
+        }
+      } else if (!isPhoto && ['dia', 'tireW', 'tireA'].includes(field) && 'innerHTML' in el) {
+        el.innerHTML = buildWheelSvg(f, { id: el.id || axle, axle, lug: a.lug, rotorMm });
       }
     };
     posWheel(wr, a.rear, 'rear');
@@ -1060,6 +1207,8 @@ function fitmentView(v) {
     `<button onclick="saveFit('${field}','${c}')" style="background:${c};width:26px;height:26px;border-radius:50%;padding:0;margin-left:4px;${f[field] === c ? 'outline:2px solid var(--tx)' : ''}" aria-label="${field} ${c}"></button>`).join('')}</span></div>`;
   const stage = fitmentStage(v, shown, m);
   const presets = v.fitmentPresets || [];
+  const defaultPresets = DEFAULT_FIT_PRESETS.filter(p => p.match(v));
+  const usePhoto = f.wheelMode !== 'proc' && !!wheelAssetFor(f);
   return `<div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Fitment — ${esc(v.name)}</h2>
     <button class="sec" onclick="toggleFitCompare()">${fitCompareStock ? 'Show setup' : 'Compare stock'}</button></div>
     ${stage || `<div id="fit-svg-wrap">${fitSvgMarkup(shown, m.tireDiaMm)}</div>`}
@@ -1068,7 +1217,7 @@ function fitmentView(v) {
       ${!m.a ? ['coupe', 'hatch', 'sedan'].map(p => `<button class="chip ${f.profile === p ? 'on' : ''}" onclick="saveFit('profile','${p}')">${p}</button>`).join('') : ''}
       ${[['five', '5-spoke'], ['six', '6-spoke'], ['split5', 'Split-5'], ['mesh', 'Mesh'], ['multi', 'Multi'], ['dish', 'Dish']].map(([s2, l]) =>
         `<button class="chip ${f.style === s2 ? 'on' : ''}" onclick="saveFit('style','${s2}')">${l}</button>`).join('')}
-      ${m.a ? `<button class="chip ${f.wheelMode === 'photo' ? 'on' : ''}" onclick="saveFit('wheelMode','${f.wheelMode === 'photo' ? 'proc' : 'photo'}')">${f.wheelMode === 'photo' ? 'Photo wheel' : 'Parametric wheel'}</button>` : ''}</div>
+      ${m.a ? `<button class="chip ${usePhoto ? 'on' : ''}" onclick="saveFit('wheelMode','${f.wheelMode === 'proc' ? 'photo' : 'proc'}')">${f.wheelMode === 'proc' ? 'Parametric wheel' : 'Photo wheel'}</button>` : ''}</div>
     ${colors('finish', ['#b08d57', '#c0c6ce', '#15181d', '#4a5058', '#f2f2f2', '#7a1f2b'])}
     ${colors('caliper', ['#d7263d', '#f5c518', '#1f6fd7', '#2ea36b', '#e8e8e8', '#15181d', '#e86a17', '#7b2d8b'])}
     ${colors('body', ['#3a4149', '#15181d', '#e8e8e8', '#7a1f2b', '#1f3a6e', '#2e4a3a', '#c8ccd2'])}
@@ -1083,8 +1232,8 @@ function fitmentView(v) {
       <label class="mu">Rear pinch weld (mm)<input type="number" inputmode="numeric" min="50" max="260" placeholder="${m.base.stockPinchMm}" value="${f.pinchR ?? ''}" onchange="saveFit('pinchR',this.value)"></label></div>
       <div class="mu">Overrides the Drop slider using your real measurement (supports front/rear rake). Clear to return to slider.</div></details>
     <div class="row" style="margin-top:10px"><span class="mu">Saved setups</span><button class="sec" onclick="saveFitPreset()">+ Save setup</button></div>
-    ${presets.length ? `<div class="chips" style="margin-top:6px">${presets.map(p => `<span style="display:inline-flex;align-items:center;gap:2px"><button class="chip" onclick="loadFitPreset('${p.id}')">${esc(p.name)}</button><button class="del" onclick="delFitPreset('${p.id}')" aria-label="delete ${esc(p.name)}">✕</button></span>`).join('')}</div>` : ''}
-    <div class="mu" style="margin-top:6px">Calculated: diameter, sidewall, speedo %, poke, inner clearance, pinch-weld drop. Visual estimate: fender tuck, rotor/caliper appearance, paint tint.</div></div>`;
+    ${(defaultPresets.length || presets.length) ? `<div class="chips" style="margin-top:6px">${defaultPresets.map(p => `<button class="chip" onclick="loadDefaultFitPreset('${p.id}')">${esc(p.name)}</button>`).join('')}${presets.map(p => `<span style="display:inline-flex;align-items:center;gap:2px"><button class="chip" onclick="loadFitPreset('${p.id}')">${esc(p.name)}</button><button class="del" onclick="delFitPreset('${p.id}')" aria-label="delete ${esc(p.name)}">✕</button></span>`).join('')}</div>` : ''}
+    <div class="mu" style="margin-top:6px">Calculated: diameter, sidewall, speedo %, poke, inner clearance, pinch-weld drop. Visual estimate: fender tuck, rotor/caliper appearance, finish/paint tint.</div></div>`;
 }
 const views = {
   all() {

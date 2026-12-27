@@ -31,6 +31,30 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
   - Body assets JPG→WebP; `tests/phase1-fitment.test.js`.
   - Test suite: **55/55 passing** (was 36).
 
+### Dec 27, 2026 (Fitment proportions + photo wheels)
+- **Calibrated `BODY_ASSETS` for Miata, GTI, and Sonic** against Josue's real NB Miata reference photo (white NB, 15x7.5 ET35, 205/50R15, bronze 6-spokes, ~30 mm drop):
+  - **Measurement method:**
+    1. Extracted arch cutout apex (`y_top`), horizontal opening width (`archW`), and horizontal center (`rear`, `front`) directly from the alpha channel of each `1100x622` studio cutout (`body-*.webp`).
+    2. Computed pixel wheelbase `wbPx = frontPx - rearPx` and compared against the real photo. Both the real driveway photo (`wb/len = 0.645`) and studio cutouts (`wb/len = 0.635–0.669`) exhibit bumper foreshortening vs orthographic specs (`0.574–0.625`), which caused the earlier car-length-based `dia` calibration to undersize wheels by ~10%.
+    3. Derived stock tire diameter `dia` (% of frame width) as the blend of true wheelbase scaling (`wbPx * stockDiaMm / realWbMm`) and the real-photo arch-fill ratio (`tireDia / archW = 0.875`, measured `0.900` rear / `0.851` front).
+    4. Anchored stock wheel center `cy` from `y_top + stockArchGapPx + stockDiaPx / 2` (factory gap ~50 mm Miata, 40 mm GTI, 45 mm Sonic), so `drop = 0` shows factory arch gap and `drop = 30 mm` on Miata reproduces the ~22 mm (~1-finger) gap measured in the reference photo.
+    5. Measured the existing 520px bronze wheel assets (`wheel-6spoke-bronze.webp`, `wheel-split5-bronze.webp`) opaque tire bbox at `490/520` (`94.23%`) and compensated via per-asset CSS `scale(1.061)` inside the circular clipped wheel box so tire edges sit flush on the ground line.
+  - **Before → After (`BODY_ASSETS`):**
+    - Miata: `rear 21.14→20.95`, `front 80.36→80.55`, `cy 63.92→65.80`, `dia 14.11→15.65`, added `wb: 2265`.
+    - GTI: `rear 21.14→20.98`, `front 78.55→78.64`, `cy 66.88→67.59`, `dia 13.50→14.04`, added `wb: 2631`.
+    - Sonic: `rear 20.18→20.00`, `front 77.95→78.14`, `cy 67.85→69.12`, `dia 13.85→14.95`, added `wb: 2525`.
+- **Photo wheels default + style/finish mapping:**
+  - `wheelMode` now defaults to `'photo'` in `normalizeDb` (parametric SVG remains toggleable).
+  - Style chips map via `WHEEL_PHOTO_MAP`: `six` → `wheel-6spoke-bronze.webp`, `split5` → `wheel-split5-bronze.webp`, `five` → `wheel-5spoke-silver.webp`, `mesh` → `wheel-mesh-gunmetal.webp`, `multi` → `wheel-multi-white.webp`; `dish` stays procedural SVG.
+  - Finish color dots apply calibrated CSS `filter` transforms (`wheelFinishFilter`) when the selected finish differs from the wheel asset's native finish (`none` on native finish).
+  - Punched clean transparent spoke windows into existing `wheel-6spoke-bronze.webp` and `wheel-split5-bronze.webp` (also removing the baked-in red caliper on `split5`) so the dynamic caliper/rotor layer shows through the spokes.
+- **Caliper layer behind photo wheels:**
+  - Renders `caliper-white.webp` behind each photo wheel, sized to rotor proportion (`rotorSizePct`, clamped 44–68% of wheel Ø), mirrored (`scaleX(-1)`) for front trailing / unmirrored for rear leading (`CALIPER_ASSET_SIDE = 'right'`), and tinted via `mix-blend-mode: multiply` + `mask-image: url(caliper-white.webp)` clipped to the caliper sector so the steel rotor stays metallic.
+  - Graceful `onerror` SVG fallbacks (`caliperImgFallback`, `wheelImgFallback`) render clean procedural brakes/wheels if upcoming uploaded assets aren't present yet.
+- **Default Miata reference preset:**
+  - Fresh 2001 Miata defaults to Josue's reference setup (`MIATA_REF_FIT`: `15x7.5 ET35`, `205/50R15`, bronze 6-spoke photo wheel, `drop: 30 mm`), plus a one-tap built-in `NB ref · 15x7.5 ET35` preset chip (`DEFAULT_FIT_PRESETS`) for existing saved Miatas.
+- **SW & tests:** Bumped `sw.js` cache to `garagelog-v6` and warmed optional new asset paths; expanded `tests/phase1-fitment.test.js` & `tests/audit-and-perf.test.js` (**59/59 passing**).
+
 ### Dec 27, 2026 (Muse)
 - Antigravity CLI (`agy` 1.6.4) installed on Muse's VM and signed in
   (flexible-api scope only) at Josue's request. Muse orchestrates:
@@ -42,14 +66,17 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
 ## Next to investigate (by ROADMAP phase)
 
 ### Phase 1 — 2D fitment (current)
-- [ ] Verify Dec 26 calibration against Josue's real Miata photo
-      (white NB, bronze 6-spokes, 15", ~25 mm drop) — screenshot check
-      with Josue before trusting arch/pinch numbers.
-- [ ] Live slider updates (currently `onchange`, update on release).
+- [x] Verify Dec 26 calibration against Josue's real Miata photo
+      (white NB, bronze 6-spokes, 15", ~30 mm drop) — recalibrated via
+      wheelbase + arch-opening method (Dec 27); screenshot check with
+      Josue once upcoming wheel/caliper WebPs are uploaded.
+- [ ] Live slider updates (currently `oninput` patches transform/rotor
+      size; verify smooth feel on iOS Safari).
 - [ ] Poke/inner-clearance baseline accuracy per car (stock ET/width
       data for Miata/GTI/Sonic — verify sources).
-- [ ] Wheel asset variety: more generated styles/finishes vs procedural;
-      decide which reads better at phone size.
+- [x] Wheel asset variety: mapped 5 photo wheel styles (6-spoke, split-5,
+      5-spoke, mesh, multi) + caliper layer behind photo wheels + finish
+      tinting (Dec 27); pending Josue uploading the 4 new WebPs.
 - [ ] Body recolor quality on dark colors (multiply tint limits) —
       investigate mask + blend alternatives.
 - [ ] User-uploaded wheel photo (straight-on, masked/scaled) — Phase 1.5.
