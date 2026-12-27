@@ -7,9 +7,19 @@ const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
 
-function loadApp(dbObj, promptVal = 'Track 15x8') {
+function loadApp(dbObj, { promptVal = 'Track 15x8', preloadAssets = true } = {}) {
   const elements = new Map();
   const store = new Map(dbObj ? [['garagelog.db', JSON.stringify(dbObj)]] : []);
+  const scripts = [];
+  const winListeners = {};
+  const head = {
+    appendChild(el) {
+      el.parentNode = head;
+      scripts.push(el);
+      return el;
+    },
+    removeChild(el) { el.parentNode = null; }
+  };
   const context = vm.createContext({
     localStorage: {
       getItem: k => store.has(k) ? store.get(k) : null,
@@ -17,10 +27,15 @@ function loadApp(dbObj, promptVal = 'Track 15x8') {
     },
     document: {
       visibilityState: 'visible',
+      head,
+      createElement(tag) { return { tagName: tag.toUpperCase(), dataset: {}, style: {} }; },
       querySelector(sel) { if (!elements.has(sel)) elements.set(sel, {}); return elements.get(sel); },
       addEventListener() {}
     },
-    window: { addEventListener() {}, scrollTo() {} },
+    window: {
+      addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
+      scrollTo() {}
+    },
     navigator: {},
     location: { protocol: 'file:' },
     confirm: () => true,
@@ -29,10 +44,34 @@ function loadApp(dbObj, promptVal = 'Track 15x8') {
     setTimeout: () => 0,
     clearTimeout() {}
   });
+  if (preloadAssets) {
+    for (const f of fs.readdirSync(path.join(ROOT, 'assets')).filter(f => f.endsWith('.js'))) {
+      vm.runInContext(fs.readFileSync(path.join(ROOT, 'assets', f), 'utf8'), context);
+    }
+  }
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'), context);
+  const flushScripts = async ({ fail = [] } = {}) => {
+    const failSet = new Set(fail);
+    const batch = scripts.splice(0, scripts.length);
+    for (const s of batch) {
+      const name = s.dataset?.glAsset || path.basename(s.src, '.js');
+      if (failSet.has(name) || failSet.has(s.src)) {
+        if (s.onerror) s.onerror();
+      } else {
+        vm.runInContext(fs.readFileSync(path.join(ROOT, s.src), 'utf8'), context);
+        if (s.onload) s.onload();
+      }
+    }
+    await new Promise(r => setImmediate(r));
+    return batch;
+  };
   return {
     run: expr => JSON.parse(vm.runInContext(`JSON.stringify(${expr})`, context)),
-    raw: expr => vm.runInContext(expr, context)
+    raw: expr => vm.runInContext(expr, context),
+    scripts,
+    elements,
+    winListeners,
+    flushScripts
   };
 }
 
@@ -40,7 +79,7 @@ const makeCar = (id, name, info, fitment = {}) => ({
   id, name, odo: 50000, info, logs: [], reminders: [], tires: [], checks: [], fitment
 });
 
-test('all 3 cars have cutout + mask WebP assets on disk and render wheels BEHIND body for fender tuck', () => {
+test('all 3 cars have cutout + mask .js asset modules on disk and render wheels BEHIND body for fender tuck', () => {
   const cars = [
     makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' }, { body: '#a6192e', style: 'six' }),
     makeCar('g', 'GTI', { year: '2023', make: 'VOLKSWAGEN', model: 'Golf GTI' }, { body: '#1d4e79', dia: 18, width: 8, offset: 45, tireW: 225, tireA: 40 }),
@@ -49,15 +88,21 @@ test('all 3 cars have cutout + mask WebP assets on disk and render wheels BEHIND
   for (const car of cars) {
     const app = loadApp({ sel: car.id, tab: 'tires', experimental: true, ts: 1, vehicles: [car] });
     const a = app.run('BODY_ASSETS.find(x => x.match(veh()))');
-    assert.ok(fs.existsSync(path.join(ROOT, a.file)), `missing ${a.file}`);
-    assert.ok(fs.existsSync(path.join(ROOT, a.mask)), `missing ${a.mask}`);
+    assert.ok(fs.existsSync(path.join(ROOT, 'assets', a.asset + '.js')), `missing assets/${a.asset}.js`);
+    assert.ok(fs.existsSync(path.join(ROOT, 'assets', a.mask + '.js')), `missing assets/${a.mask}.js`);
+    const bodyUri = app.run(`window.GL_ASSETS[${JSON.stringify(a.asset)}]`);
+    const maskUri = app.run(`window.GL_ASSETS[${JSON.stringify(a.mask)}]`);
+    assert.ok(bodyUri.startsWith('data:image/webp;base64,'));
+    assert.ok(maskUri.startsWith('data:image/webp;base64,'));
     const html = app.run("(pitSection = 'fitment', views.tires(veh()))");
     const wrIdx = html.indexOf('id="fit-wr"');
     const wfIdx = html.indexOf('id="fit-wf"');
     const bodyIdx = html.indexOf('id="fit-body"');
     assert.ok(wrIdx > 0 && wfIdx > wrIdx && bodyIdx > wfIdx, `${car.name}: wheels must render before #fit-body so fenders tuck over tires`);
     assert.match(html, /mix-blend-mode:multiply/);
-    assert.ok(html.includes(a.mask), `${car.name}: paint mask missing`);
+    assert.ok(html.includes(bodyUri), `${car.name}: body data URI missing`);
+    assert.ok(html.includes(maskUri), `${car.name}: paint mask data URI missing`);
+    assert.doesNotMatch(html, /assets\/[^"']*\.webp/);
   }
 });
 
@@ -116,7 +161,7 @@ test('compare stock toggles reference overlay without mutating user fitment', ()
 
 test('fitment presets save, load, delete, and normalize cleanly', () => {
   const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' }, { dia: 15, width: 8, offset: 35, style: 'six', drop: 25 });
-  const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] }, 'Summer 15x8');
+  const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] }, { promptVal: 'Summer 15x8' });
   app.raw('saveFitPreset()');
   assert.equal(app.run('veh().fitmentPresets.length'), 1);
   const pid = app.run('veh().fitmentPresets[0].id');
@@ -135,17 +180,17 @@ test('photo wheel is default mode, maps styles to photo assets (dish stays proce
   // Photo wheel is default; explicit proc survives normalize
   assert.equal(app.run('veh().fitment.wheelMode'), 'photo');
   assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'x', fitment: { wheelMode: 'proc' } }] }).vehicles[0].fitment.wheelMode"), 'proc');
-  // Style -> asset mapping
+  // Style -> asset key mapping
   const expected = {
-    six: 'assets/wheel-6spoke-bronze.webp',
-    split5: 'assets/wheel-split5-bronze.webp',
-    five: 'assets/wheel-5spoke-silver.webp',
-    mesh: 'assets/wheel-mesh-gunmetal.webp',
-    multi: 'assets/wheel-multi-white.webp',
+    six: 'wheel-6spoke-bronze',
+    split5: 'wheel-split5-bronze',
+    five: 'wheel-5spoke-silver',
+    mesh: 'wheel-mesh-gunmetal',
+    multi: 'wheel-multi-white',
     dish: null
   };
-  for (const [style, file] of Object.entries(expected)) {
-    assert.equal(app.run(`wheelAssetFor({ style: '${style}' })`), file);
+  for (const [style, asset] of Object.entries(expected)) {
+    assert.equal(app.run(`wheelAssetFor({ style: '${style}' })`), asset);
   }
   // Finish filter: native finish -> 'none', alternate finish -> CSS filter
   assert.equal(app.run("wheelFinishFilter('six', '#b08d57')"), 'none');
@@ -161,7 +206,7 @@ test('photo wheel is default mode, maps styles to photo assets (dish stays proce
   assert.match(dishHtml, /id="fit-wr"[^>]*><svg viewBox="0 0 200 200"/);
 });
 
-test('3-layer wheel stack renders separate rotor asset + tinted caliper-only-white.webp behind photo wheel', () => {
+test('3-layer wheel stack renders separate rotor + tinted caliper GL_ASSETS data URIs behind photo wheel', () => {
   const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' }, { style: 'six', wheelMode: 'photo', caliper: '#f5c518' });
   const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] });
   const html = app.run("(pitSection = 'fitment', views.tires(veh()))");
@@ -171,42 +216,42 @@ test('3-layer wheel stack renders separate rotor asset + tinted caliper-only-whi
   const wrBlock = html.slice(wrStart, wfStart);
   const wfBlock = html.slice(wfStart, bodyStart);
 
-  // Optional asset list warms all 3 rotor variants + caliper-only-white.webp under assets/ (no combined caliper-white.webp)
-  const opt = app.run('OPTIONAL_FITMENT_ASSETS');
-  assert.ok(opt.includes('assets/rotor.webp'));
-  assert.ok(opt.includes('assets/rotor-slotted.webp'));
-  assert.ok(opt.includes('assets/rotor-blank.webp'));
-  assert.ok(opt.includes('assets/caliper-only-white.webp'));
-  assert.ok(!opt.includes('assets/caliper-white.webp'));
-  assert.doesNotMatch(html, /caliper-white\.webp/);
+  const rotorUri = app.run("window.GL_ASSETS['rotor-slotted']");
+  const calUri = app.run("window.GL_ASSETS['caliper-only-white']");
+  const whlUri = app.run("window.GL_ASSETS['wheel-6spoke-bronze']");
+  assert.ok(rotorUri.startsWith('data:image/webp;base64,'));
+  assert.ok(calUri.startsWith('data:image/webp;base64,'));
+  assert.ok(whlUri.startsWith('data:image/webp;base64,'));
+  assert.doesNotMatch(html, /caliper-white/);
+  assert.doesNotMatch(html, /assets\/[^"']*\.webp/);
 
   // Exact back-to-front 3-layer stack in both rear and front wheels: rotor -> caliper -> wheel photo
-  // Miata defaults to slotted rotors (assets/rotor-slotted.webp)
+  // Miata defaults to slotted rotors (rotor-slotted)
   for (const [label, block] of [['rear', wrBlock], ['front', wfBlock]]) {
-    const rotIdx = block.indexOf('assets/rotor-slotted.webp');
-    const calIdx = block.indexOf('assets/caliper-only-white.webp');
-    const whlIdx = block.indexOf('assets/wheel-6spoke-bronze.webp');
+    const rotIdx = block.indexOf(rotorUri);
+    const calIdx = block.indexOf(calUri);
+    const whlIdx = block.indexOf(whlUri);
     assert.ok(rotIdx > 0 && calIdx > rotIdx && whlIdx > calIdx, `${label}: expected rotor < caliper < wheel order`);
     // Rotor layer has NO tint overlay, NO multiply blend, and NO mirror transform
     const rotorSection = block.slice(block.indexOf('class="fit-rotor"'), block.indexOf('class="fit-cal"'));
-    assert.match(rotorSection, /src="assets\/rotor-slotted\.webp"/);
+    assert.ok(rotorSection.includes(`src="${rotorUri}"`));
     assert.doesNotMatch(rotorSection, /mix-blend-mode:multiply/);
     assert.doesNotMatch(rotorSection, /#f5c518/);
     assert.doesNotMatch(rotorSection, /scaleX\(-1\)/);
-    // Caliper layer is isolated and tints ONLY assets/caliper-only-white.webp via multiply + mask (no clip-path hack)
+    // Caliper layer is isolated and tints ONLY caliper-only-white via multiply + mask (no clip-path hack)
     const calSection = block.slice(block.indexOf('class="fit-cal"'), whlIdx);
     assert.match(calSection, /isolation:isolate/);
     assert.match(calSection, /background:#f5c518;mix-blend-mode:multiply/);
-    assert.match(calSection, /mask-image:url\(assets\/caliper-only-white\.webp\)/);
-    assert.match(calSection, /-webkit-mask-image:url\(assets\/caliper-only-white\.webp\)/);
+    assert.ok(calSection.includes(`mask-image:url('${calUri}')`));
+    assert.ok(calSection.includes(`-webkit-mask-image:url('${calUri}')`));
     assert.doesNotMatch(calSection, /clip-path:/);
   }
 
   // Front trailing (mirrored scaleX(-1) on caliper only), rear leading (unmirrored)
   assert.equal(app.run("caliperMirrorFor('front')"), true);
   assert.equal(app.run("caliperMirrorFor('rear')"), false);
-  const wfCal = wfBlock.slice(wfBlock.indexOf('class="fit-cal"'), wfBlock.indexOf('assets/wheel-6spoke-bronze.webp'));
-  const wrCal = wrBlock.slice(wrBlock.indexOf('class="fit-cal"'), wrBlock.indexOf('assets/wheel-6spoke-bronze.webp'));
+  const wfCal = wfBlock.slice(wfBlock.indexOf('class="fit-cal"'), wfBlock.indexOf(whlUri));
+  const wrCal = wrBlock.slice(wrBlock.indexOf('class="fit-cal"'), wrBlock.indexOf(whlUri));
   assert.match(wfCal, /transform:scaleX\(-1\)/);
   assert.doesNotMatch(wrCal, /transform:scaleX\(-1\)/);
 
@@ -262,18 +307,18 @@ test('BODY_ASSETS calibration matches wheelbase/arch proportions and Miata defau
   assert.equal(app.run('veh().fitmentPresets.length'), 0);
 
   // Verify calibrated wheel diameter %, arch centers, dimensions, and baseColor for all 3 cars
-  const assets = app.run('BODY_ASSETS.map(a => ({ file: a.file, baseColor: a.baseColor, rear: a.rear, front: a.front, dia: a.dia, cy: a.cy, len: a.len, wb: a.wb }))');
-  const byFile = Object.fromEntries(assets.map(a => [a.file, a]));
-  assert.ok(byFile['assets/body-miata.webp'].dia >= 15.3 && byFile['assets/body-miata.webp'].dia <= 16.0);
-  assert.ok(byFile['assets/body-gti.webp'].dia >= 13.9 && byFile['assets/body-gti.webp'].dia <= 14.5);
-  assert.ok(byFile['assets/body-sonic.webp'].dia >= 12.4 && byFile['assets/body-sonic.webp'].dia <= 13.2);
-  assert.ok(byFile['assets/body-sonic.webp'].rear >= 26.2 && byFile['assets/body-sonic.webp'].rear <= 27.0);
-  assert.ok(byFile['assets/body-sonic.webp'].front >= 76.3 && byFile['assets/body-sonic.webp'].front <= 77.1);
-  assert.equal(byFile['assets/body-sonic.webp'].baseColor, '#1d4e6e');
-  assert.equal(byFile['assets/body-sonic.webp'].len, 4397);
-  assert.equal(byFile['assets/body-miata.webp'].wb, 2265);
-  assert.equal(byFile['assets/body-gti.webp'].wb, 2631);
-  assert.equal(byFile['assets/body-sonic.webp'].wb, 2525);
+  const assets = app.run('BODY_ASSETS.map(a => ({ asset: a.asset, baseColor: a.baseColor, rear: a.rear, front: a.front, dia: a.dia, cy: a.cy, len: a.len, wb: a.wb }))');
+  const byAsset = Object.fromEntries(assets.map(a => [a.asset, a]));
+  assert.ok(byAsset['body-miata'].dia >= 15.3 && byAsset['body-miata'].dia <= 16.0);
+  assert.ok(byAsset['body-gti'].dia >= 13.9 && byAsset['body-gti'].dia <= 14.5);
+  assert.ok(byAsset['body-sonic'].dia >= 12.4 && byAsset['body-sonic'].dia <= 13.2);
+  assert.ok(byAsset['body-sonic'].rear >= 26.2 && byAsset['body-sonic'].rear <= 27.0);
+  assert.ok(byAsset['body-sonic'].front >= 76.3 && byAsset['body-sonic'].front <= 77.1);
+  assert.equal(byAsset['body-sonic'].baseColor, '#1d4e6e');
+  assert.equal(byAsset['body-sonic'].len, 4397);
+  assert.equal(byAsset['body-miata'].wb, 2265);
+  assert.equal(byAsset['body-gti'].wb, 2631);
+  assert.equal(byAsset['body-sonic'].wb, 2525);
 
   // Sonic Blue Topaz (#1d4e6e) matches baseColor so native sedan photo renders untinted
   const sonic = makeCar('s', 'Sonic', { year: '2013', make: 'CHEVROLET', model: 'Sonic', engine: '1.8L', trans: 'Automatic' }, { body: '#1d4e6e' });
@@ -308,6 +353,10 @@ test('graceful onerror fallbacks render independent procedural rotor, caliper, a
   const whlHtml = app.run(`(() => { const p = { id: 'fit-wf', innerHTML: '' }; wheelImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
   assert.match(whlHtml, /<svg viewBox="0 0 200 200"/);
   assert.match(whlHtml, /#1f6fd7/);
+  // Body fallback: procedural vector car SVG
+  const bodyHtml = app.run(`(() => { const stage = { innerHTML: '' }; bodyImgFallback({ parentElement: { parentElement: stage } }); return stage.innerHTML; })()`);
+  assert.match(bodyHtml, /id="fit-svg-wrap"/);
+  assert.match(bodyHtml, /<svg viewBox="0 0 800 280"/);
 });
 
 test('rotor style selector swaps assets, persists per car with normalizeDb defaults, and updates procedural fallback', () => {
@@ -329,20 +378,21 @@ test('rotor style selector swaps assets, persists per car with normalizeDb defau
   assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'x', fitment: { rotorStyle: 'slotted' } }] }).vehicles[0].fitment.rotorStyle"), 'slotted');
 
   // Asset mapping by rotor style
-  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'blank' })"), 'assets/rotor-blank.webp');
-  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'slotted' })"), 'assets/rotor-slotted.webp');
-  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'drilled' })"), 'assets/rotor.webp');
-  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'unknown' })"), 'assets/rotor-blank.webp');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'blank' })"), 'rotor-blank');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'slotted' })"), 'rotor-slotted');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'drilled' })"), 'rotor');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'unknown' })"), 'rotor-blank');
 
-  // Fitment UI shows Blank / Slotted / Drilled chips with active chip and swaps rendered rotor layer src
+  // Fitment UI shows Blank / Slotted / Drilled chips with active chip and swaps rendered rotor layer data URI
   app.raw("pitSection = 'fitment'");
-  for (const [style, label, file] of [['slotted', 'Slotted', 'assets/rotor-slotted.webp'], ['blank', 'Blank', 'assets/rotor-blank.webp'], ['drilled', 'Drilled', 'assets/rotor.webp']]) {
+  for (const [style, label, key] of [['slotted', 'Slotted', 'rotor-slotted'], ['blank', 'Blank', 'rotor-blank'], ['drilled', 'Drilled', 'rotor']]) {
     app.raw(`saveFit('rotorStyle', '${style}')`);
     const html = app.run('views.tires(veh())');
+    const uri = app.run(`window.GL_ASSETS[${JSON.stringify(key)}]`);
     assert.match(html, new RegExp(`class="chip on" onclick="saveFit\\('rotorStyle','${style}'\\)">${label}<\\/button>`));
     const rotorImgs = html.match(/class="fit-rotor"[^>]*>\s*<img src="([^"]+)"/g) || [];
     assert.equal(rotorImgs.length, 2, `${style}: expected 2 rotor layers (rear + front)`);
-    for (const tag of rotorImgs) assert.ok(tag.includes(`src="${file}"`), `${style}: expected ${file} in ${tag}`);
+    for (const tag of rotorImgs) assert.ok(tag.includes(`src="${uri}"`), `${style}: expected ${key} data URI`);
   }
 
   // Invalid saveFit value is ignored without corrupting state
@@ -379,4 +429,124 @@ test('rotor style selector swaps assets, persists per car with normalizeDb defau
   const drilledSvg = app.run(`(() => { const p = { innerHTML: '' }; rotorImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
   assert.doesNotMatch(drilledSvg, /<line /);
   assert.equal((drilledSvg.match(/<circle /g) || []).length, 20);
+});
+
+test('lazy loader injects no scripts on initial load/experimental-off, loads only needed modules when Fitment opens, caches, and re-renders', async () => {
+  const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' });
+  const gti = makeCar('g', 'GTI', { year: '2023', make: 'VOLKSWAGEN', model: 'Golf GTI' });
+  const generic = makeCar('o', 'Outback', { year: '2018', make: 'SUBARU', model: 'Outback' });
+  const app = loadApp({ sel: 'm', tab: 'home', experimental: false, ts: 1, vehicles: [miata, gti, generic] }, { preloadAssets: false });
+
+  // Initial page load + Experimental off: zero scripts injected
+  assert.equal(app.scripts.length, 0);
+  // Turning Experimental on while on Home does NOT eagerly load or warm asset modules
+  app.raw('setExperimental(true)');
+  assert.equal(app.scripts.length, 0);
+  // Navigating to Pit Stop (Tires / Brakes) still loads zero asset scripts
+  app.raw("go('tires')");
+  assert.equal(app.scripts.length, 0);
+  app.raw("setPit('brakes')");
+  assert.equal(app.scripts.length, 0);
+
+  // Opening Fitment injects ONLY the 5 modules needed for Miata's active setup
+  app.raw("setPit('fitment')");
+  assert.deepEqual(
+    app.scripts.map(s => s.src).sort(),
+    [
+      'assets/body-miata.js',
+      'assets/caliper-only-white.js',
+      'assets/mask-miata.js',
+      'assets/rotor-slotted.js',
+      'assets/wheel-6spoke-bronze.js'
+    ]
+  );
+  // Before scripts resolve, stage renders loading placeholder (no broken img or .webp URL)
+  const mainEl = app.elements.get('#main');
+  assert.match(mainEl.innerHTML, /data-fit-loading="1"/);
+  assert.doesNotMatch(mainEl.innerHTML, /\.webp/);
+
+  // Executing injected scripts populates window.GL_ASSETS and triggers automatic re-render
+  await app.flushScripts();
+  const cachedKeys = Object.keys(app.run('window.GL_ASSETS')).sort();
+  assert.deepEqual(cachedKeys, ['body-miata', 'caliper-only-white', 'mask-miata', 'rotor-slotted', 'wheel-6spoke-bronze']);
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['body-miata']")));
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['mask-miata']")));
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['wheel-6spoke-bronze']")));
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['rotor-slotted']")));
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['caliper-only-white']")));
+
+  // Re-opening Fitment reuses cached GL_ASSETS with zero additional script injections
+  app.raw("setPit('brakes'); setPit('fitment')");
+  assert.equal(app.scripts.length, 0);
+
+  // Switching wheel style injects ONLY the newly needed wheel module
+  app.raw("saveFit('style', 'five')");
+  assert.deepEqual(app.scripts.map(s => s.src), ['assets/wheel-5spoke-silver.js']);
+  await app.flushScripts();
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['wheel-5spoke-silver']")));
+
+  // Switching rotor style injects ONLY the newly needed rotor module
+  app.raw("saveFit('rotorStyle', 'drilled')");
+  assert.deepEqual(app.scripts.map(s => s.src), ['assets/rotor.js']);
+  await app.flushScripts();
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['rotor']")));
+
+  // Switching to procedural wheel or dish loads zero extra wheel/brake scripts
+  app.raw("saveFit('style', 'dish')");
+  assert.equal(app.scripts.length, 0);
+
+  // Switching to GTI loads only GTI's missing modules (body-gti, mask-gti, wheel-split5-bronze, rotor-blank; caliper already cached)
+  app.raw("pickCar('g')");
+  assert.deepEqual(
+    app.scripts.map(s => s.src).sort(),
+    ['assets/body-gti.js', 'assets/mask-gti.js', 'assets/rotor-blank.js', 'assets/wheel-split5-bronze.js']
+  );
+  await app.flushScripts();
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['body-gti']")));
+
+  // Switching to a generic car (no BODY_ASSETS match) loads zero scripts
+  app.raw("pickCar('o')");
+  assert.equal(app.scripts.length, 0);
+});
+
+test('lazy loader deduplicates concurrent loads, falls back to procedural SVGs on module failure, and retries on online', async () => {
+  const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' });
+  const gti = makeCar('g', 'GTI', { year: '2023', make: 'VOLKSWAGEN', model: 'Golf GTI' });
+  const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata, gti] }, { preloadAssets: false });
+
+  // Deduplication: two concurrent calls for the same asset inject only one <script>
+  const p1 = app.raw("loadAssetModule('rotor')");
+  const p2 = app.raw("loadAssetModule('rotor')");
+  assert.equal(app.scripts.length, 1);
+  await app.flushScripts();
+  const [u1, u2] = await Promise.all([p1, p2]);
+  assert.ok(u1 && u1 === u2 && u1.startsWith('data:image/webp;base64,'));
+
+  // Partial failure: wheel + rotor-slotted + caliper fail while body + mask succeed -> procedural wheel fallback, no retry loop
+  app.raw("setPit('fitment')");
+  await app.flushScripts({ fail: ['wheel-6spoke-bronze', 'rotor-slotted', 'caliper-only-white'] });
+  const mainEl = app.elements.get('#main');
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['body-miata']")));
+  assert.match(mainEl.innerHTML, /id="fit-wr"[^>]*><svg viewBox="0 0 200 200"/);
+  assert.equal(app.scripts.length, 0, 'failed modules must not trigger infinite retry loop');
+
+  // Wheel loads while rotor & caliper fail -> photo wheel + procedural rotor & caliper SVGs in 3-layer stack
+  app.raw("saveFit('style', 'five')");
+  await app.flushScripts();
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['wheel-5spoke-silver']")));
+  assert.match(mainEl.innerHTML, /class="fit-rotor"[^>]*><svg viewBox="0 0 200 200"/);
+  assert.match(mainEl.innerHTML, /class="fit-cal"[^>]*><svg viewBox="0 0 200 200"/);
+
+  // Body module failure: falls back cleanly to procedural vector car SVG
+  app.raw("pickCar('g')");
+  await app.flushScripts({ fail: ['body-gti', 'mask-gti', 'wheel-split5-bronze', 'rotor-blank'] });
+  assert.match(mainEl.innerHTML, /id="fit-svg-wrap"/);
+  assert.match(mainEl.innerHTML, /<svg viewBox="0 0 800 280"/);
+  assert.equal(app.scripts.length, 0);
+
+  // Coming back online clears GL_ASSET_FAILED and retries missing modules for active Fitment car
+  for (const fn of app.winListeners.online || []) fn();
+  assert.ok(app.scripts.some(s => s.src === 'assets/body-gti.js'));
+  await app.flushScripts();
+  assert.ok(mainEl.innerHTML.includes(app.run("window.GL_ASSETS['body-gti']")));
 });

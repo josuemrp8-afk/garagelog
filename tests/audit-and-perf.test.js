@@ -7,10 +7,20 @@ const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
 
-function loadApp({ storeInit = {}, throwOnSet = false, visibilityState = 'visible', extraElements = {} } = {}) {
+function loadApp({ storeInit = {}, throwOnSet = false, visibilityState = 'visible', extraElements = {}, preloadAssets = false } = {}) {
   const elements = new Map(Object.entries(extraElements));
   const store = new Map(Object.entries(storeInit));
   const alerts = [];
+  const scripts = [];
+  const winListeners = {};
+  const head = {
+    appendChild(el) {
+      el.parentNode = head;
+      scripts.push(el);
+      return el;
+    },
+    removeChild(el) { el.parentNode = null; }
+  };
   const context = vm.createContext({
     localStorage: {
       getItem: k => store.has(k) ? store.get(k) : null,
@@ -21,13 +31,18 @@ function loadApp({ storeInit = {}, throwOnSet = false, visibilityState = 'visibl
     },
     document: {
       visibilityState,
+      head,
+      createElement(tag) { return { tagName: tag.toUpperCase(), dataset: {}, style: {} }; },
       querySelector(selector) {
         if (!elements.has(selector)) elements.set(selector, {});
         return elements.get(selector);
       },
       addEventListener() {}
     },
-    window: { addEventListener() {}, scrollTo() {} },
+    window: {
+      addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
+      scrollTo() {}
+    },
     navigator: {},
     location: { protocol: 'file:' },
     confirm: () => true,
@@ -35,49 +50,67 @@ function loadApp({ storeInit = {}, throwOnSet = false, visibilityState = 'visibl
     setTimeout: () => 0,
     clearTimeout() {}
   });
+  if (preloadAssets) {
+    for (const f of fs.readdirSync(path.join(ROOT, 'assets')).filter(f => f.endsWith('.js'))) {
+      vm.runInContext(fs.readFileSync(path.join(ROOT, 'assets', f), 'utf8'), context);
+    }
+  }
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'), context);
   return {
     run: expr => JSON.parse(vm.runInContext(`JSON.stringify(${expr})`, context)),
     raw: expr => vm.runInContext(expr, context),
     elements,
     store,
-    alerts
+    alerts,
+    scripts,
+    winListeners,
+    context
   };
 }
 
-test('fitment asset paths point under assets/ and tracked files exist on disk (icons stay in root)', () => {
-  const { run } = loadApp();
-  const bodyFiles = run('BODY_ASSETS.flatMap(a => [a.file, a.mask])');
-  const fitAssets = run('FITMENT_ASSETS');
-  const optAssets = run('OPTIONAL_FITMENT_ASSETS');
-  const rotorFiles = run('Object.values(ROTOR_ASSETS)');
-  const caliperFile = run('CALIPER_ASSET');
-  for (const f of [...bodyFiles, ...fitAssets]) {
-    assert.ok(f.startsWith('assets/'), `expected assets/ prefix: ${f}`);
-    assert.ok(fs.existsSync(path.join(ROOT, f)), `missing asset file on disk: ${f}`);
+test('fitment asset modules live under assets/*.js, load into GL_ASSETS, and no .webp copies remain (icons stay in root)', () => {
+  const { run, scripts } = loadApp();
+  // Initial page load injects zero asset scripts
+  assert.equal(scripts.length, 0);
+  const bodyKeys = run('BODY_ASSETS.flatMap(a => [a.asset, a.mask])');
+  const wheelKeys = run('Object.values(WHEEL_PHOTO_MAP).map(w => w.asset)');
+  const rotorKeys = run('Object.values(ROTOR_ASSETS)');
+  const caliperKey = run('CALIPER_ASSET');
+  const allKeys = [...bodyKeys, ...wheelKeys, ...rotorKeys, caliperKey];
+  assert.equal(allKeys.length, 15);
+  for (const name of allKeys) {
+    const modPath = run(`assetModulePath(${JSON.stringify(name)})`);
+    assert.equal(modPath, `assets/${name}.js`);
+    assert.ok(fs.existsSync(path.join(ROOT, modPath)), `missing asset module on disk: ${modPath}`);
   }
-  for (const f of [...optAssets, ...rotorFiles, caliperFile]) {
-    assert.ok(f.startsWith('assets/'), `expected assets/ prefix: ${f}`);
-  }
-  assert.equal(run("wheelAssetFor({ style: 'six' })"), 'assets/wheel-6spoke-bronze.webp');
-  assert.equal(run("wheelAssetFor({ style: 'split5' })"), 'assets/wheel-split5-bronze.webp');
-  assert.equal(run("wheelAssetFor({ style: 'five' })"), 'assets/wheel-5spoke-silver.webp');
-  assert.equal(run("wheelAssetFor({ style: 'mesh' })"), 'assets/wheel-mesh-gunmetal.webp');
-  assert.equal(run("wheelAssetFor({ style: 'multi' })"), 'assets/wheel-multi-white.webp');
+  // No binary .webp files remain in assets/
+  const webps = fs.readdirSync(path.join(ROOT, 'assets')).filter(f => f.endsWith('.webp'));
+  assert.deepEqual(webps, []);
+  assert.equal(run("wheelAssetFor({ style: 'six' })"), 'wheel-6spoke-bronze');
+  assert.equal(run("wheelAssetFor({ style: 'split5' })"), 'wheel-split5-bronze');
+  assert.equal(run("wheelAssetFor({ style: 'five' })"), 'wheel-5spoke-silver');
+  assert.equal(run("wheelAssetFor({ style: 'mesh' })"), 'wheel-mesh-gunmetal');
+  assert.equal(run("wheelAssetFor({ style: 'multi' })"), 'wheel-multi-white');
   assert.equal(run("wheelAssetFor({ style: 'dish' })"), null);
   // App icons and manifest stay in root
   for (const f of ['manifest.json', 'icon.svg', 'icon-maskable.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
     assert.ok(fs.existsSync(path.join(ROOT, f)), `missing root app file: ${f}`);
   }
-  // Rendered stage uses assets/ WebP paths and mask-image URLs
+  // Rendered stage resolves all img/mask URLs through window.GL_ASSETS data URIs (no .webp URLs)
   const db = {
     sel: 'm1', tab: 'tires', experimental: true, ts: 1,
     vehicles: [{ id: 'm1', name: 'Miata', odo: 90000, info: { year: '2001', make: 'MAZDA', model: 'MX-5' }, logs: [], reminders: [], tires: [], checks: [] }]
   };
-  const html = loadApp({ storeInit: { 'garagelog.db': JSON.stringify(db) } }).run("(pitSection = 'fitment', views.tires(veh()))");
-  assert.match(html, /src="assets\/body-miata\.webp"/);
-  assert.match(html, /mask-image:url\(assets\/mask-miata\.webp\)/);
-  assert.match(html, /-webkit-mask-image:url\(assets\/mask-miata\.webp\)/);
+  const loaded = loadApp({ storeInit: { 'garagelog.db': JSON.stringify(db) }, preloadAssets: true });
+  const html = loaded.run("(pitSection = 'fitment', views.tires(veh()))");
+  const bodyUri = loaded.run("window.GL_ASSETS['body-miata']");
+  const maskUri = loaded.run("window.GL_ASSETS['mask-miata']");
+  assert.ok(bodyUri.startsWith('data:image/webp;base64,'));
+  assert.ok(maskUri.startsWith('data:image/webp;base64,'));
+  assert.ok(html.includes(`src="${bodyUri}"`));
+  assert.ok(html.includes(`mask-image:url('${maskUri}')`));
+  assert.ok(html.includes(`-webkit-mask-image:url('${maskUri}')`));
+  assert.doesNotMatch(html, /assets\/[^"']*\.webp/);
 });
 
 test('corrupt localStorage JSON does not crash startup', () => {
@@ -126,7 +159,7 @@ test('2013 Sonic 1.4T matches fitment body asset and colors, not 1.8L auto servi
   const sonic14 = { info: { year: '2013', make: 'CHEVROLET', model: 'Sonic', engine: '1.4L Turbo', trans: 'Manual' } };
   assert.equal(run(`is2013SonicModel(${JSON.stringify(sonic14)})`), true);
   assert.equal(run(`is2013Sonic(${JSON.stringify(sonic14)})`), false);
-  assert.equal(run(`BODY_ASSETS.find(x => x.match(${JSON.stringify(sonic14)}))?.file`), 'assets/body-sonic.webp');
+  assert.equal(run(`BODY_ASSETS.find(x => x.match(${JSON.stringify(sonic14)}))?.asset`), 'body-sonic');
   assert.ok(run(`FACTORY_COLORS.find(x => x.match(${JSON.stringify(sonic14)}))?.colors.length`) > 0);
 });
 
@@ -218,15 +251,28 @@ test('nextUpFor picks earliest due reminder for a single vehicle', () => {
   assert.equal(run('nextUpFor(veh()).r.name'), 'Coolant');
 });
 
-test('sw.js bumps cache to v7 with image caching and index.html has mobile-web-app-capable', () => {
+test('sw.js bumps cache to v8 with runtime asset module caching, removes webp precache/warming, and index.html loads no asset JS', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /garagelog-v7/);
+  assert.match(sw, /garagelog-v8/);
   assert.match(sw, /icon-maskable-512\.png/);
-  assert.match(sw, /IMG_RE/);
+  assert.match(sw, /ASSET_RE/);
+  assert.doesNotMatch(sw, /webp/i);
+  assert.doesNotMatch(sw, /assets\/.*\.js['"]/); // not precached in FILES
+  // Verify ASSET_RE matches root and subpath asset module URLs
+  const reMatch = sw.match(/const ASSET_RE = (\/.+\/[a-z]*);/);
+  assert.ok(reMatch, 'ASSET_RE regex missing');
+  const assetRe = eval(reMatch[1]);
+  assert.ok(assetRe.test('/assets/body-miata.js'));
+  assert.ok(assetRe.test('/garagelog/assets/wheel-6spoke-bronze.js'));
+  assert.ok(!assetRe.test('/app.js'));
   const appSrc = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-  assert.match(appSrc, /caches\.open\('garagelog-v7'\)/);
+  assert.doesNotMatch(appSrc, /warmFitmentAssets/);
+  assert.doesNotMatch(appSrc, /FITMENT_ASSETS/);
+  assert.doesNotMatch(appSrc, /OPTIONAL_FITMENT_ASSETS/);
+  assert.doesNotMatch(appSrc, /garagelog-v7/);
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.match(html, /name="mobile-web-app-capable" content="yes"/);
+  assert.doesNotMatch(html, /assets\//);
 });
 
 test('setOdo rejects negative or NaN values', () => {

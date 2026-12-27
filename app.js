@@ -705,8 +705,16 @@ function brakesView(v) {
     <label class="mu">Last changed<input type="date" value="${esc(b.fluid.date)}" onchange="saveFluid('date',this.value)"></label></div></div>`;
 }
 // ---- Phase 1 fitment visualizer (experimental, opt-in) ----
-const FITMENT_ASSETS = ['assets/body-miata.webp', 'assets/mask-miata.webp', 'assets/body-gti.webp', 'assets/mask-gti.webp', 'assets/body-sonic.webp', 'assets/mask-sonic.webp', 'assets/wheel-6spoke-bronze.webp', 'assets/wheel-split5-bronze.webp'];
-const OPTIONAL_FITMENT_ASSETS = ['assets/wheel-5spoke-silver.webp', 'assets/wheel-mesh-gunmetal.webp', 'assets/wheel-multi-white.webp', 'assets/rotor.webp', 'assets/rotor-slotted.webp', 'assets/rotor-blank.webp', 'assets/caliper-only-white.webp'];
+const FITMENT_ASSET_DIR = 'assets/';
+const assetModulePath = name => `${FITMENT_ASSET_DIR}${name}.js`;
+const assetStore = () => (window.GL_ASSETS = window.GL_ASSETS || {});
+const assetUrl = name => {
+  if (!name) return null;
+  const u = assetStore()[name];
+  return typeof u === 'string' && u.startsWith('data:image/') ? u : null;
+};
+const GL_ASSET_PENDING = new Map();
+const GL_ASSET_FAILED = new Set();
 const MIATA_REF_FIT = {
   profile: 'coupe', style: 'six', wheelMode: 'photo', rotorStyle: 'slotted',
   finish: '#b08d57', caliper: '#d7263d', body: '',
@@ -717,27 +725,77 @@ const DEFAULT_FIT_PRESETS = [
   { id: 'miata-ref', match: v => is2001Miata(v), name: 'NB ref · 15x7.5 ET35', fit: MIATA_REF_FIT }
 ];
 const WHEEL_PHOTO_MAP = {
-  six:    { file: 'assets/wheel-6spoke-bronze.webp', baseFinish: '#b08d57', scale: 1.061 },
-  split5: { file: 'assets/wheel-split5-bronze.webp', baseFinish: '#b08d57', scale: 1.061 },
-  five:   { file: 'assets/wheel-5spoke-silver.webp', baseFinish: '#c0c6ce', scale: 1.0 },
-  mesh:   { file: 'assets/wheel-mesh-gunmetal.webp', baseFinish: '#4a5058', scale: 1.0 },
-  multi:  { file: 'assets/wheel-multi-white.webp',   baseFinish: '#f2f2f2', scale: 1.0 }
+  six:    { asset: 'wheel-6spoke-bronze', baseFinish: '#b08d57', scale: 1.061 },
+  split5: { asset: 'wheel-split5-bronze', baseFinish: '#b08d57', scale: 1.061 },
+  five:   { asset: 'wheel-5spoke-silver', baseFinish: '#c0c6ce', scale: 1.0 },
+  mesh:   { asset: 'wheel-mesh-gunmetal', baseFinish: '#4a5058', scale: 1.0 },
+  multi:  { asset: 'wheel-multi-white',   baseFinish: '#f2f2f2', scale: 1.0 }
 };
 const ROTOR_STYLES = ['blank', 'slotted', 'drilled'];
 const ROTOR_ASSETS = {
-  blank: 'assets/rotor-blank.webp',
-  slotted: 'assets/rotor-slotted.webp',
-  drilled: 'assets/rotor.webp'
+  blank: 'rotor-blank',
+  slotted: 'rotor-slotted',
+  drilled: 'rotor'
 };
 const rotorAssetFor = f => ROTOR_ASSETS[f?.rotorStyle] || ROTOR_ASSETS.blank;
-const CALIPER_ASSET = 'assets/caliper-only-white.webp';
+const CALIPER_ASSET = 'caliper-only-white';
 const CALIPER_ASSET_SIDE = 'right'; // 'right' (3 o'clock): mirror front (trailing=9), keep rear (leading=3)
-function warmFitmentAssets() {
-  if (typeof caches === 'undefined' || !location.protocol.startsWith('http')) return;
-  caches.open('garagelog-v7').then(c => Promise.allSettled([...FITMENT_ASSETS, ...OPTIONAL_FITMENT_ASSETS].map(f => c.add(f)))).catch(() => {});
+function neededFitmentAssets(v, f) {
+  if (!v || !f) return [];
+  const a = BODY_ASSETS.find(x => x.match(v));
+  if (!a) return [];
+  const names = [a.asset, a.mask];
+  const wAsset = f.wheelMode !== 'proc' ? wheelAssetFor(f) : null;
+  if (wAsset) names.push(wAsset, rotorAssetFor(f), CALIPER_ASSET);
+  return names;
 }
+function loadAssetModule(name) {
+  if (!name) return Promise.resolve(null);
+  const cached = assetUrl(name);
+  if (cached) return Promise.resolve(cached);
+  if (GL_ASSET_PENDING.has(name)) return GL_ASSET_PENDING.get(name);
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return Promise.resolve(null);
+  const p = new Promise(resolve => {
+    const s = document.createElement('script');
+    s.src = assetModulePath(name);
+    s.async = true;
+    if (s.dataset) s.dataset.glAsset = name;
+    let done = false;
+    const finish = ok => {
+      if (done) return;
+      done = true;
+      GL_ASSET_PENDING.delete(name);
+      const url = ok ? assetUrl(name) : null;
+      if (url) GL_ASSET_FAILED.delete(name);
+      else GL_ASSET_FAILED.add(name);
+      if (s.parentNode && typeof s.parentNode.removeChild === 'function') s.parentNode.removeChild(s);
+      resolve(url);
+    };
+    s.onload = () => finish(true);
+    s.onerror = () => finish(false);
+    const host = document.head || document.documentElement || document.body;
+    if (host && typeof host.appendChild === 'function') host.appendChild(s);
+    else finish(false);
+  });
+  GL_ASSET_PENDING.set(name, p);
+  return p;
+}
+function ensureFitmentAssets(v, f) {
+  if (!db.experimental || pitSection !== 'fitment') return null;
+  const missing = neededFitmentAssets(v, f).filter(n => !assetUrl(n) && !GL_ASSET_PENDING.has(n) && !GL_ASSET_FAILED.has(n));
+  if (!missing.length) return null;
+  return Promise.all(missing.map(loadAssetModule)).then(() => {
+    if (db.experimental && db.tab === 'tires' && pitSection === 'fitment' && veh()) render();
+  });
+}
+window.addEventListener('online', () => {
+  if (GL_ASSET_FAILED.size) {
+    GL_ASSET_FAILED.clear();
+    if (db.experimental && db.tab === 'tires' && pitSection === 'fitment' && veh()) render();
+  }
+});
 let fitCompareStock = false;
-function setExperimental(on) { db.experimental = on; saveLocal(); if (on) warmFitmentAssets(); render(); }
+function setExperimental(on) { db.experimental = on; saveLocal(); render(); }
 function toggleFitCompare() { fitCompareStock = !fitCompareStock; render(); }
 function saveFit(field, val) {
   fitCompareStock = false;
@@ -925,15 +983,15 @@ function samplePhotoColor() {
 }
 // Arch centers & wheel scale calibrated from 1100x622 studio cutouts + real Miata reference (wb + arch-fill method).
 const BODY_ASSETS = [
-  { match: v => is2001Miata(v), file: 'assets/body-miata.webp', mask: 'assets/mask-miata.webp', baseColor: '#f4f4f4',
+  { match: v => is2001Miata(v), asset: 'body-miata', mask: 'mask-miata', baseColor: '#f4f4f4',
     rear: 20.95, front: 80.55, cy: 65.80, dia: 15.65, stockDia: 586, len: 3945, wb: 2265,
     stockW: 6, stockET: 40, stockTireW: 195, stockTireA: 50, stockWheelDia: 15,
     lug: 4, frontRotorMm: 255, rearRotorMm: 251, stockPinchMm: 140 },
-  { match: v => canConfirm2023Gti(v), file: 'assets/body-gti.webp', mask: 'assets/mask-gti.webp', baseColor: '#8b9299',
+  { match: v => canConfirm2023Gti(v), asset: 'body-gti', mask: 'mask-gti', baseColor: '#8b9299',
     rear: 20.98, front: 78.64, cy: 67.59, dia: 14.04, stockDia: 637, len: 4287, wb: 2631,
     stockW: 7.5, stockET: 51, stockTireW: 225, stockTireA: 40, stockWheelDia: 18,
     lug: 5, frontRotorMm: 340, rearRotorMm: 310, stockPinchMm: 145 },
-  { match: v => is2013SonicModel(v), file: 'assets/body-sonic.webp', mask: 'assets/mask-sonic.webp', baseColor: '#1d4e6e',
+  { match: v => is2013SonicModel(v), asset: 'body-sonic', mask: 'mask-sonic', baseColor: '#1d4e6e',
     rear: 26.60, front: 76.72, cy: 68.33, dia: 12.82, stockDia: 634, len: 4397, wb: 2525,
     stockW: 6, stockET: 39, stockTireW: 195, stockTireA: 65, stockWheelDia: 15,
     lug: 5, frontRotorMm: 276, rearRotorMm: 230, stockPinchMm: 155 }
@@ -943,7 +1001,7 @@ const PROFILE_SPECS = {
   hatch: { len: 4287, hgt: 1475, wb: 2630, frontOver: 860, stockDia: 637, stockW: 7.5, stockET: 50, stockTireW: 225, stockTireA: 40, stockWheelDia: 18, lug: 5, frontRotorMm: 340, rearRotorMm: 310, stockPinchMm: 145 },
   sedan: { len: 4520, hgt: 1460, wb: 2700, frontOver: 920, stockDia: 650, stockW: 7, stockET: 45, stockTireW: 215, stockTireA: 55, stockWheelDia: 17, lug: 5, frontRotorMm: 300, rearRotorMm: 270, stockPinchMm: 150 }
 };
-const wheelAssetFor = f => WHEEL_PHOTO_MAP[f?.style]?.file || null;
+const wheelAssetFor = f => WHEEL_PHOTO_MAP[f?.style]?.asset || null;
 function wheelFinishFilter(style, finish) {
   const meta = WHEEL_PHOTO_MAP[style];
   if (!meta || !finish) return 'none';
@@ -1063,18 +1121,31 @@ function wheelImgFallback(img, axle) {
   const a = BODY_ASSETS.find(x => x.match(v));
   wrap.innerHTML = buildWheelSvg(f, { id: wrap.id || axle, axle, lug: a?.lug || 5, rotorMm: axle === 'front' ? a?.frontRotorMm : a?.rearRotorMm });
 }
+function bodyImgFallback(img) {
+  const v = veh();
+  const stage = img && img.parentElement && img.parentElement.parentElement;
+  if (!stage || !v) return;
+  const f = fitCompareStock ? stockFitFor(v, v.fitment) : v.fitment;
+  const m = fitMetrics(v, f);
+  stage.innerHTML = `<div id="fit-svg-wrap">${fitSvgMarkup(f, m.tireDiaMm)}</div>`;
+}
 function rotorLayerHtml(f, axle) {
-  const src = rotorAssetFor(f);
-  return `<div class="fit-rotor" data-axle="${axle}" style="position:absolute;inset:0;pointer-events:none">
-    <img src="${src}" alt="" style="position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:50%" onerror="rotorImgFallback(this,'${axle}')">
-  </div>`;
+  const src = assetUrl(rotorAssetFor(f));
+  const inner = src
+    ? `<img src="${src}" alt="" style="position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:50%" onerror="rotorImgFallback(this,'${axle}')">`
+    : buildRotorSvg(axle, f.rotorStyle);
+  return `<div class="fit-rotor" data-axle="${axle}" style="position:absolute;inset:0;pointer-events:none">${inner}</div>`;
 }
 function caliperLayerHtml(f, axle) {
+  const src = assetUrl(CALIPER_ASSET);
+  if (!src) {
+    return `<div class="fit-cal" data-axle="${axle}" style="position:absolute;inset:0;pointer-events:none">${buildCaliperSvg(f.caliper || '#d7263d', axle)}</div>`;
+  }
   const tf = caliperMirrorFor(axle) ? 'transform:scaleX(-1);' : '';
   const showTint = f.caliper && f.caliper.toLowerCase() !== '#e8e8e8';
   return `<div class="fit-cal" data-axle="${axle}" style="position:absolute;inset:0;isolation:isolate;${tf}pointer-events:none">
-    <img src="${CALIPER_ASSET}" alt="" style="position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:50%" onerror="caliperImgFallback(this,'${axle}')">
-    <div class="fit-cal-tint" style="position:absolute;inset:0;background:${showTint ? f.caliper : 'transparent'};mix-blend-mode:multiply;opacity:${showTint ? 0.92 : 0};-webkit-mask-image:url(${CALIPER_ASSET});mask-image:url(${CALIPER_ASSET});-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat"></div>
+    <img src="${src}" alt="" style="position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:50%" onerror="caliperImgFallback(this,'${axle}')">
+    <div class="fit-cal-tint" style="position:absolute;inset:0;background:${showTint ? f.caliper : 'transparent'};mix-blend-mode:multiply;opacity:${showTint ? 0.92 : 0};-webkit-mask-image:url('${src}');mask-image:url('${src}');-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat"></div>
   </div>`;
 }
 function brakeLayersHtml(f, axle, rotorMm) {
@@ -1123,9 +1194,15 @@ function stageGeometry(a, m) {
 function fitmentStage(v, f, m) {
   const a = m.a;
   if (!a) return null;
+  const bodyUrl = assetUrl(a.asset);
+  if (!bodyUrl) {
+    if (GL_ASSET_FAILED.has(a.asset)) return null;
+    return `<div data-fit-loading="1" style="position:relative;aspect-ratio:1100/622;background:radial-gradient(ellipse at 50% 45%,#1a1e25,#0b0d10 75%);border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center"><span class="mu">Loading fitment assets…</span></div>`;
+  }
   const g = stageGeometry(a, m);
   const wMeta = WHEEL_PHOTO_MAP[f.style] || null;
-  const usePhoto = f.wheelMode !== 'proc' && !!wMeta;
+  const wheelUrl = f.wheelMode !== 'proc' && wMeta ? assetUrl(wMeta.asset) : null;
+  const usePhoto = !!wheelUrl;
   const wFilter = usePhoto ? wheelFinishFilter(f.style, f.finish) : 'none';
   const wheelNode = (id, cx, axle) => {
     const pos = `position:absolute;width:${g.wPct.toFixed(3)}%;aspect-ratio:1/1;left:${(cx - g.wPct / 2).toFixed(3)}%;top:${g.wheelTop.toFixed(3)}%;border-radius:50%;overflow:hidden`;
@@ -1136,20 +1213,21 @@ function fitmentStage(v, f, m) {
       return `<div id="${id}" style="${pos}">
         <div style="position:absolute;inset:12%;border-radius:50%;background:radial-gradient(circle,#11151b 0%,#080a0d 85%)"></div>
         ${brakeLayersHtml(f, axle, rotorMm)}
-        <img src="${wMeta.file}" alt="" style="position:relative;width:100%;height:100%;display:block;border-radius:50%;${scaleCss}${filterCss}" onerror="wheelImgFallback(this,'${axle}')">
+        <img src="${wheelUrl}" alt="" style="position:relative;width:100%;height:100%;display:block;border-radius:50%;${scaleCss}${filterCss}" onerror="wheelImgFallback(this,'${axle}')">
       </div>`;
     }
     return `<div id="${id}" style="${pos}">${buildWheelSvg(f, { id, axle, lug: a.lug, rotorMm })}</div>`;
   };
-  const showPaint = f.body && f.body.toLowerCase() !== a.baseColor.toLowerCase();
+  const maskUrl = assetUrl(a.mask);
+  const showPaint = !!maskUrl && f.body && f.body.toLowerCase() !== a.baseColor.toLowerCase();
   const floorTop = Math.max(0, g.groundY - 2).toFixed(2);
   return `<div style="position:relative;aspect-ratio:1100/622;background:radial-gradient(ellipse at 50% 45%,#1a1e25,#0b0d10 75%);border-radius:12px;overflow:hidden">
     <div style="position:absolute;left:0;right:0;top:${floorTop}%;bottom:0;background:linear-gradient(180deg,#161a21,#0b0d10)"></div>
     <div style="position:absolute;left:10%;right:10%;top:${(g.groundY - 1.5).toFixed(2)}%;height:5%;border-radius:50%;background:radial-gradient(ellipse,rgba(0,0,0,.85),transparent 72%)"></div>
     ${wheelNode('fit-wr', a.rear, 'rear')}${wheelNode('fit-wf', a.front, 'front')}
     <div id="fit-body" style="position:absolute;inset:0;isolation:isolate;transform:translateY(${g.bodyShiftPct.toFixed(3)}%) rotate(${m.rakeDeg.toFixed(2)}deg);transform-origin:50% 65%;pointer-events:none">
-      <img src="${a.file}" alt="${esc(v.name)} side profile" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">
-      <div id="fit-paint" style="position:absolute;inset:0;background:${showPaint ? f.body : 'transparent'};mix-blend-mode:multiply;opacity:${showPaint ? 0.92 : 0};-webkit-mask-image:url(${a.mask});mask-image:url(${a.mask});-webkit-mask-size:100% 100%;mask-size:100% 100%"></div>
+      <img src="${bodyUrl}" alt="${esc(v.name)} side profile" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="bodyImgFallback(this)">
+      ${maskUrl ? `<div id="fit-paint" style="position:absolute;inset:0;background:${showPaint ? f.body : 'transparent'};mix-blend-mode:multiply;opacity:${showPaint ? 0.92 : 0};-webkit-mask-image:url('${maskUrl}');mask-image:url('${maskUrl}');-webkit-mask-size:100% 100%;mask-size:100% 100%"></div>` : ''}
     </div>
     ${fitCompareStock ? '<div style="position:absolute;top:8px;left:10px;background:rgba(10,12,15,.78);border:1px solid var(--line);border-radius:99px;padding:3px 10px;font-size:12px;font-weight:700">Stock reference</div>' : ''}</div>`;
 }
@@ -1223,10 +1301,10 @@ function previewFit(field, val, unit = '') {
         el.style.top = g.wheelTop.toFixed(3) + '%';
       }
       const rotorMm = axle === 'front' ? a.frontRotorMm : a.rearRotorMm;
-      const isPhoto = f.wheelMode !== 'proc' && !!wheelAssetFor(f);
-      if (isPhoto && ['dia', 'tireW', 'tireA'].includes(field) && el.querySelector) {
-        const brake = el.querySelector('.fit-brake');
-        if (brake && brake.style) {
+      const brake = el.querySelector && el.querySelector('.fit-brake');
+      const isPhoto = f.wheelMode !== 'proc' && !!assetUrl(wheelAssetFor(f));
+      if (brake && ['dia', 'tireW', 'tireA'].includes(field)) {
+        if (brake.style) {
           const pct = rotorSizePct(f, rotorMm);
           const off = ((100 - pct) / 2).toFixed(2) + '%';
           brake.style.width = pct.toFixed(2) + '%';
@@ -1249,6 +1327,7 @@ function commitFit(field, val, unit = '') { previewFit(field, val, unit); save()
 function fitmentView(v) {
   const f = v.fitment;
   const shown = fitCompareStock ? stockFitFor(v, f) : f;
+  ensureFitmentAssets(v, shown);
   const m = fitMetrics(v, shown);
   const slider = (label, field, min, max, step, unit) => `<label class="mu">${label}: <b id="fit-val-${field}">${f[field]}${unit}</b>
     <input type="range" min="${min}" max="${max}" step="${step}" value="${f[field]}" oninput="previewFit('${field}',this.value,'${unit}')" onchange="commitFit('${field}',this.value,'${unit}')"></label>`;

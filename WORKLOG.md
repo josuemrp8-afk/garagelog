@@ -31,6 +31,18 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
   - Body assets JPG→WebP; `tests/phase1-fitment.test.js`.
   - Test suite: **55/55 passing** (was 36).
 
+### Dec 27, 2026 (Text-encoded base64 `.js` asset modules + lazy loader)
+- **Switched fitment asset library from binary `.webp` files to text-encoded base64 `.js` modules (`assets/*.js`):**
+  - Committed all 15 generated modules (`body-miata/gti/sonic.js`, `mask-miata/gti/sonic.js`, 5 `wheel-*.js`, `rotor-blank.js`, `rotor-slotted.js`, `rotor.js`, `caliper-only-white.js`), each setting `window.GL_ASSETS['<name>'] = 'data:image/webp;base64,...'`, and removed all local `assets/*.webp` binary copies so agents can push asset changes through text-only git connectors with zero manual uploads.
+- **On-demand dynamic `<script>` lazy loader (`app.js`):**
+  - Added `assetModulePath`, `assetUrl`, `neededFitmentAssets`, `loadAssetModule`, and `ensureFitmentAssets` (with in-flight deduplication via `GL_ASSET_PENDING`, failure tracking via `GL_ASSET_FAILED`, and `online` retry).
+  - Zero asset JS is loaded on initial page load or when Experimental is off; when Fitment opens, only the modules needed for the selected car (`body` + `mask`) and active wheel/brake selection (`wheel`, `rotor`, `caliper`) are injected dynamically via `<script>`, cached in `window.GL_ASSETS`, and trigger `render()` when loaded.
+  - Resolved all fitment `<img>` `src` and CSS `mask-image` / `-webkit-mask-image` URLs through `GL_ASSETS` data URIs, while preserving procedural SVG fallbacks (`bodyImgFallback`, `wheelImgFallback`, `rotorImgFallback`, `caliperImgFallback`, plus immediate SVG fallback when a module fails to load).
+- **Service Worker & docs:**
+  - Updated `sw.js` cache to `garagelog-v8`, added runtime cache-first/SWR caching for `assets/*.js` (`ASSET_RE`), and removed `.webp` precache/warming references (`FITMENT_ASSETS`, `OPTIONAL_FITMENT_ASSETS`, `warmFitmentAssets`, and `webp` from `IMG_RE`).
+  - Rewrote `assets/README.md` to document the base64 `.js` module format, Node encoding workflow, naming conventions, and how agents add and register assets.
+- **Tests:** Updated `tests/audit-and-perf.test.js` and `tests/phase1-fitment.test.js` for the 15 `.js` asset modules, `GL_ASSETS` data URI resolution, lazy `<script>` injection/caching/re-render/failure fallbacks, no initial-load asset scripts, and `sw.js` `garagelog-v8` runtime caching (**62/62 passing**).
+
 ### Dec 27, 2026 (Sonic sedan recalibration + Blue Topaz paint mask)
 - **Recalibrated Sonic `BODY_ASSETS` for the 2013 Sonic Sedan in Blue Topaz (`app.js`):**
   - Verified 2013 Chevrolet Sonic Sedan real-world dimensions: length `4397 mm` (173.1 in; up from 4039 mm hatchback) and wheelbase `2525 mm` (99.4 in; shared GM T300 platform wheelbase with hatchback).
