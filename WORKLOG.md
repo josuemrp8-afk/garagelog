@@ -31,6 +31,17 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
   - Body assets JPG→WebP; `tests/phase1-fitment.test.js`.
   - Test suite: **55/55 passing** (was 36).
 
+### Dec 27, 2026 (Sonic sedan recalibration + Blue Topaz paint mask)
+- **Recalibrated Sonic `BODY_ASSETS` for the 2013 Sonic Sedan in Blue Topaz (`app.js`):**
+  - Verified 2013 Chevrolet Sonic Sedan real-world dimensions: length `4397 mm` (173.1 in; up from 4039 mm hatchback) and wheelbase `2525 mm` (99.4 in; shared GM T300 platform wheelbase with hatchback).
+  - Measured sedan arch cutouts directly from the new `1100x622` Blue Topaz sedan cutout (`lenPx = 893`, `wbPx = 551.4`, `archW = 164.0`, `apexR = 349`, `apexF = 340`, `y_top = 344.5`) using the same wheelbase + arch-fill (`0.875`) method as Miata/GTI:
+    - `baseColor`: `#c9ced4` → `#1d4e6e` (matches `'Blue Topaz'` in `FACTORY_COLORS` so native sedan renders untinted).
+    - `rear`: `20.00` → `26.60`, `front`: `78.14` → `76.72`, `cy`: `69.12` → `68.33`, `dia`: `14.95` → `12.82`, `len`: `4039` → `4397`, `wb`: `2525`.
+- **Regenerated `assets/mask-sonic.webp` and finalized `assets/body-sonic.webp` alpha locally:**
+  - Built `assets/mask-sonic.webp` (`1100x622` RGBA WebP, white RGB + anti-aliased alpha) isolating Blue Topaz painted body panels & mirror cap while excluding glass, B-pillar, chrome beltline strip, mirror base, taillight, headlight, black fog bezel, and wheel arches.
+  - Also converted the new `assets/body-sonic.webp` from opaque RGB (`#0b0809` background) to RGBA with transparent exterior and clean arch cutouts (trimming dark inner wheel-well liner shadows) so wheels render behind `#fit-body` and tuck naturally under the fenders. Both local WebPs in `assets/` are ready to hand to Josue for upload.
+- **Tests:** Updated `tests/phase1-fitment.test.js` for the sedan `BODY_ASSETS` calibration, `len: 4397`, `baseColor: '#1d4e6e'`, and untinted Blue Topaz rendering (**60/60 passing**).
+
 ### Dec 27, 2026 (Move fitment assets into `assets/` library folder)
 - **Asset library folder (`assets/`):**
   - Moved tracked fitment WebPs (`body-*.webp`, `mask-*.webp`, `wheel-6spoke-bronze.webp`, `wheel-split5-bronze.webp`) into `assets/` while keeping PWA icons and `manifest.json` in repo root.

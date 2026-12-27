@@ -261,15 +261,25 @@ test('BODY_ASSETS calibration matches wheelbase/arch proportions and Miata defau
   assert.equal(app.run('veh().fitment.drop'), 30);
   assert.equal(app.run('veh().fitmentPresets.length'), 0);
 
-  // Verify calibrated wheel diameter % for all 3 cars are updated above old undersized values
-  const assets = app.run('BODY_ASSETS.map(a => ({ file: a.file, dia: a.dia, cy: a.cy, wb: a.wb }))');
+  // Verify calibrated wheel diameter %, arch centers, dimensions, and baseColor for all 3 cars
+  const assets = app.run('BODY_ASSETS.map(a => ({ file: a.file, baseColor: a.baseColor, rear: a.rear, front: a.front, dia: a.dia, cy: a.cy, len: a.len, wb: a.wb }))');
   const byFile = Object.fromEntries(assets.map(a => [a.file, a]));
   assert.ok(byFile['assets/body-miata.webp'].dia >= 15.3 && byFile['assets/body-miata.webp'].dia <= 16.0);
   assert.ok(byFile['assets/body-gti.webp'].dia >= 13.9 && byFile['assets/body-gti.webp'].dia <= 14.5);
-  assert.ok(byFile['assets/body-sonic.webp'].dia >= 14.6 && byFile['assets/body-sonic.webp'].dia <= 15.3);
+  assert.ok(byFile['assets/body-sonic.webp'].dia >= 12.4 && byFile['assets/body-sonic.webp'].dia <= 13.2);
+  assert.ok(byFile['assets/body-sonic.webp'].rear >= 26.2 && byFile['assets/body-sonic.webp'].rear <= 27.0);
+  assert.ok(byFile['assets/body-sonic.webp'].front >= 76.3 && byFile['assets/body-sonic.webp'].front <= 77.1);
+  assert.equal(byFile['assets/body-sonic.webp'].baseColor, '#1d4e6e');
+  assert.equal(byFile['assets/body-sonic.webp'].len, 4397);
   assert.equal(byFile['assets/body-miata.webp'].wb, 2265);
   assert.equal(byFile['assets/body-gti.webp'].wb, 2631);
   assert.equal(byFile['assets/body-sonic.webp'].wb, 2525);
+
+  // Sonic Blue Topaz (#1d4e6e) matches baseColor so native sedan photo renders untinted
+  const sonic = makeCar('s', 'Sonic', { year: '2013', make: 'CHEVROLET', model: 'Sonic', engine: '1.8L', trans: 'Automatic' }, { body: '#1d4e6e' });
+  const sonicApp = loadApp({ sel: 's', tab: 'tires', experimental: true, ts: 1, vehicles: [sonic] });
+  const sonicHtml = sonicApp.run("(pitSection = 'fitment', views.tires(veh()))");
+  assert.match(sonicHtml, /id="fit-paint"[^>]*background:transparent;mix-blend-mode:multiply;opacity:0;/);
 });
 
 test('graceful onerror fallbacks render independent procedural rotor, caliper, and wheel SVGs when assets are missing', () => {

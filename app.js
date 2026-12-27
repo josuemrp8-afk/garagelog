@@ -933,8 +933,8 @@ const BODY_ASSETS = [
     rear: 20.98, front: 78.64, cy: 67.59, dia: 14.04, stockDia: 637, len: 4287, wb: 2631,
     stockW: 7.5, stockET: 51, stockTireW: 225, stockTireA: 40, stockWheelDia: 18,
     lug: 5, frontRotorMm: 340, rearRotorMm: 310, stockPinchMm: 145 },
-  { match: v => is2013SonicModel(v), file: 'assets/body-sonic.webp', mask: 'assets/mask-sonic.webp', baseColor: '#c9ced4',
-    rear: 20.00, front: 78.14, cy: 69.12, dia: 14.95, stockDia: 634, len: 4039, wb: 2525,
+  { match: v => is2013SonicModel(v), file: 'assets/body-sonic.webp', mask: 'assets/mask-sonic.webp', baseColor: '#1d4e6e',
+    rear: 26.60, front: 76.72, cy: 68.33, dia: 12.82, stockDia: 634, len: 4397, wb: 2525,
     stockW: 6, stockET: 39, stockTireW: 195, stockTireA: 65, stockWheelDia: 15,
     lug: 5, frontRotorMm: 276, rearRotorMm: 230, stockPinchMm: 155 }
 ];
