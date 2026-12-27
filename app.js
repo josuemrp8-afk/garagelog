@@ -705,8 +705,8 @@ function brakesView(v) {
     <label class="mu">Last changed<input type="date" value="${esc(b.fluid.date)}" onchange="saveFluid('date',this.value)"></label></div></div>`;
 }
 // ---- Phase 1 fitment visualizer (experimental, opt-in) ----
-const FITMENT_ASSETS = ['body-miata.webp', 'mask-miata.webp', 'body-gti.webp', 'mask-gti.webp', 'body-sonic.webp', 'mask-sonic.webp', 'wheel-6spoke-bronze.webp', 'wheel-split5-bronze.webp'];
-const OPTIONAL_FITMENT_ASSETS = ['wheel-5spoke-silver.webp', 'wheel-mesh-gunmetal.webp', 'wheel-multi-white.webp', 'rotor.webp', 'rotor-slotted.webp', 'rotor-blank.webp', 'caliper-only-white.webp'];
+const FITMENT_ASSETS = ['assets/body-miata.webp', 'assets/mask-miata.webp', 'assets/body-gti.webp', 'assets/mask-gti.webp', 'assets/body-sonic.webp', 'assets/mask-sonic.webp', 'assets/wheel-6spoke-bronze.webp', 'assets/wheel-split5-bronze.webp'];
+const OPTIONAL_FITMENT_ASSETS = ['assets/wheel-5spoke-silver.webp', 'assets/wheel-mesh-gunmetal.webp', 'assets/wheel-multi-white.webp', 'assets/rotor.webp', 'assets/rotor-slotted.webp', 'assets/rotor-blank.webp', 'assets/caliper-only-white.webp'];
 const MIATA_REF_FIT = {
   profile: 'coupe', style: 'six', wheelMode: 'photo', rotorStyle: 'slotted',
   finish: '#b08d57', caliper: '#d7263d', body: '',
@@ -717,24 +717,24 @@ const DEFAULT_FIT_PRESETS = [
   { id: 'miata-ref', match: v => is2001Miata(v), name: 'NB ref · 15x7.5 ET35', fit: MIATA_REF_FIT }
 ];
 const WHEEL_PHOTO_MAP = {
-  six:    { file: 'wheel-6spoke-bronze.webp', baseFinish: '#b08d57', scale: 1.061 },
-  split5: { file: 'wheel-split5-bronze.webp', baseFinish: '#b08d57', scale: 1.061 },
-  five:   { file: 'wheel-5spoke-silver.webp', baseFinish: '#c0c6ce', scale: 1.0 },
-  mesh:   { file: 'wheel-mesh-gunmetal.webp', baseFinish: '#4a5058', scale: 1.0 },
-  multi:  { file: 'wheel-multi-white.webp',   baseFinish: '#f2f2f2', scale: 1.0 }
+  six:    { file: 'assets/wheel-6spoke-bronze.webp', baseFinish: '#b08d57', scale: 1.061 },
+  split5: { file: 'assets/wheel-split5-bronze.webp', baseFinish: '#b08d57', scale: 1.061 },
+  five:   { file: 'assets/wheel-5spoke-silver.webp', baseFinish: '#c0c6ce', scale: 1.0 },
+  mesh:   { file: 'assets/wheel-mesh-gunmetal.webp', baseFinish: '#4a5058', scale: 1.0 },
+  multi:  { file: 'assets/wheel-multi-white.webp',   baseFinish: '#f2f2f2', scale: 1.0 }
 };
 const ROTOR_STYLES = ['blank', 'slotted', 'drilled'];
 const ROTOR_ASSETS = {
-  blank: 'rotor-blank.webp',
-  slotted: 'rotor-slotted.webp',
-  drilled: 'rotor.webp'
+  blank: 'assets/rotor-blank.webp',
+  slotted: 'assets/rotor-slotted.webp',
+  drilled: 'assets/rotor.webp'
 };
 const rotorAssetFor = f => ROTOR_ASSETS[f?.rotorStyle] || ROTOR_ASSETS.blank;
-const CALIPER_ASSET = 'caliper-only-white.webp';
+const CALIPER_ASSET = 'assets/caliper-only-white.webp';
 const CALIPER_ASSET_SIDE = 'right'; // 'right' (3 o'clock): mirror front (trailing=9), keep rear (leading=3)
 function warmFitmentAssets() {
   if (typeof caches === 'undefined' || !location.protocol.startsWith('http')) return;
-  caches.open('garagelog-v6').then(c => Promise.allSettled([...FITMENT_ASSETS, ...OPTIONAL_FITMENT_ASSETS].map(f => c.add(f)))).catch(() => {});
+  caches.open('garagelog-v7').then(c => Promise.allSettled([...FITMENT_ASSETS, ...OPTIONAL_FITMENT_ASSETS].map(f => c.add(f)))).catch(() => {});
 }
 let fitCompareStock = false;
 function setExperimental(on) { db.experimental = on; saveLocal(); if (on) warmFitmentAssets(); render(); }
@@ -925,15 +925,15 @@ function samplePhotoColor() {
 }
 // Arch centers & wheel scale calibrated from 1100x622 studio cutouts + real Miata reference (wb + arch-fill method).
 const BODY_ASSETS = [
-  { match: v => is2001Miata(v), file: 'body-miata.webp', mask: 'mask-miata.webp', baseColor: '#f4f4f4',
+  { match: v => is2001Miata(v), file: 'assets/body-miata.webp', mask: 'assets/mask-miata.webp', baseColor: '#f4f4f4',
     rear: 20.95, front: 80.55, cy: 65.80, dia: 15.65, stockDia: 586, len: 3945, wb: 2265,
     stockW: 6, stockET: 40, stockTireW: 195, stockTireA: 50, stockWheelDia: 15,
     lug: 4, frontRotorMm: 255, rearRotorMm: 251, stockPinchMm: 140 },
-  { match: v => canConfirm2023Gti(v), file: 'body-gti.webp', mask: 'mask-gti.webp', baseColor: '#8b9299',
+  { match: v => canConfirm2023Gti(v), file: 'assets/body-gti.webp', mask: 'assets/mask-gti.webp', baseColor: '#8b9299',
     rear: 20.98, front: 78.64, cy: 67.59, dia: 14.04, stockDia: 637, len: 4287, wb: 2631,
     stockW: 7.5, stockET: 51, stockTireW: 225, stockTireA: 40, stockWheelDia: 18,
     lug: 5, frontRotorMm: 340, rearRotorMm: 310, stockPinchMm: 145 },
-  { match: v => is2013SonicModel(v), file: 'body-sonic.webp', mask: 'mask-sonic.webp', baseColor: '#c9ced4',
+  { match: v => is2013SonicModel(v), file: 'assets/body-sonic.webp', mask: 'assets/mask-sonic.webp', baseColor: '#c9ced4',
     rear: 20.00, front: 78.14, cy: 69.12, dia: 14.95, stockDia: 634, len: 4039, wb: 2525,
     stockW: 6, stockET: 39, stockTireW: 195, stockTireA: 65, stockWheelDia: 15,
     lug: 5, frontRotorMm: 276, rearRotorMm: 230, stockPinchMm: 155 }

@@ -137,11 +137,11 @@ test('photo wheel is default mode, maps styles to photo assets (dish stays proce
   assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'x', fitment: { wheelMode: 'proc' } }] }).vehicles[0].fitment.wheelMode"), 'proc');
   // Style -> asset mapping
   const expected = {
-    six: 'wheel-6spoke-bronze.webp',
-    split5: 'wheel-split5-bronze.webp',
-    five: 'wheel-5spoke-silver.webp',
-    mesh: 'wheel-mesh-gunmetal.webp',
-    multi: 'wheel-multi-white.webp',
+    six: 'assets/wheel-6spoke-bronze.webp',
+    split5: 'assets/wheel-split5-bronze.webp',
+    five: 'assets/wheel-5spoke-silver.webp',
+    mesh: 'assets/wheel-mesh-gunmetal.webp',
+    multi: 'assets/wheel-multi-white.webp',
     dish: null
   };
   for (const [style, file] of Object.entries(expected)) {
@@ -171,42 +171,42 @@ test('3-layer wheel stack renders separate rotor asset + tinted caliper-only-whi
   const wrBlock = html.slice(wrStart, wfStart);
   const wfBlock = html.slice(wfStart, bodyStart);
 
-  // Optional asset list warms all 3 rotor variants + caliper-only-white.webp (no combined caliper-white.webp)
+  // Optional asset list warms all 3 rotor variants + caliper-only-white.webp under assets/ (no combined caliper-white.webp)
   const opt = app.run('OPTIONAL_FITMENT_ASSETS');
-  assert.ok(opt.includes('rotor.webp'));
-  assert.ok(opt.includes('rotor-slotted.webp'));
-  assert.ok(opt.includes('rotor-blank.webp'));
-  assert.ok(opt.includes('caliper-only-white.webp'));
-  assert.ok(!opt.includes('caliper-white.webp'));
+  assert.ok(opt.includes('assets/rotor.webp'));
+  assert.ok(opt.includes('assets/rotor-slotted.webp'));
+  assert.ok(opt.includes('assets/rotor-blank.webp'));
+  assert.ok(opt.includes('assets/caliper-only-white.webp'));
+  assert.ok(!opt.includes('assets/caliper-white.webp'));
   assert.doesNotMatch(html, /caliper-white\.webp/);
 
   // Exact back-to-front 3-layer stack in both rear and front wheels: rotor -> caliper -> wheel photo
-  // Miata defaults to slotted rotors (rotor-slotted.webp)
+  // Miata defaults to slotted rotors (assets/rotor-slotted.webp)
   for (const [label, block] of [['rear', wrBlock], ['front', wfBlock]]) {
-    const rotIdx = block.indexOf('rotor-slotted.webp');
-    const calIdx = block.indexOf('caliper-only-white.webp');
-    const whlIdx = block.indexOf('wheel-6spoke-bronze.webp');
+    const rotIdx = block.indexOf('assets/rotor-slotted.webp');
+    const calIdx = block.indexOf('assets/caliper-only-white.webp');
+    const whlIdx = block.indexOf('assets/wheel-6spoke-bronze.webp');
     assert.ok(rotIdx > 0 && calIdx > rotIdx && whlIdx > calIdx, `${label}: expected rotor < caliper < wheel order`);
     // Rotor layer has NO tint overlay, NO multiply blend, and NO mirror transform
     const rotorSection = block.slice(block.indexOf('class="fit-rotor"'), block.indexOf('class="fit-cal"'));
-    assert.match(rotorSection, /src="rotor-slotted\.webp"/);
+    assert.match(rotorSection, /src="assets\/rotor-slotted\.webp"/);
     assert.doesNotMatch(rotorSection, /mix-blend-mode:multiply/);
     assert.doesNotMatch(rotorSection, /#f5c518/);
     assert.doesNotMatch(rotorSection, /scaleX\(-1\)/);
-    // Caliper layer is isolated and tints ONLY caliper-only-white.webp via multiply + mask (no clip-path hack)
+    // Caliper layer is isolated and tints ONLY assets/caliper-only-white.webp via multiply + mask (no clip-path hack)
     const calSection = block.slice(block.indexOf('class="fit-cal"'), whlIdx);
     assert.match(calSection, /isolation:isolate/);
     assert.match(calSection, /background:#f5c518;mix-blend-mode:multiply/);
-    assert.match(calSection, /mask-image:url\(caliper-only-white\.webp\)/);
-    assert.match(calSection, /-webkit-mask-image:url\(caliper-only-white\.webp\)/);
+    assert.match(calSection, /mask-image:url\(assets\/caliper-only-white\.webp\)/);
+    assert.match(calSection, /-webkit-mask-image:url\(assets\/caliper-only-white\.webp\)/);
     assert.doesNotMatch(calSection, /clip-path:/);
   }
 
   // Front trailing (mirrored scaleX(-1) on caliper only), rear leading (unmirrored)
   assert.equal(app.run("caliperMirrorFor('front')"), true);
   assert.equal(app.run("caliperMirrorFor('rear')"), false);
-  const wfCal = wfBlock.slice(wfBlock.indexOf('class="fit-cal"'), wfBlock.indexOf('wheel-6spoke-bronze.webp'));
-  const wrCal = wrBlock.slice(wrBlock.indexOf('class="fit-cal"'), wrBlock.indexOf('wheel-6spoke-bronze.webp'));
+  const wfCal = wfBlock.slice(wfBlock.indexOf('class="fit-cal"'), wfBlock.indexOf('assets/wheel-6spoke-bronze.webp'));
+  const wrCal = wrBlock.slice(wrBlock.indexOf('class="fit-cal"'), wrBlock.indexOf('assets/wheel-6spoke-bronze.webp'));
   assert.match(wfCal, /transform:scaleX\(-1\)/);
   assert.doesNotMatch(wrCal, /transform:scaleX\(-1\)/);
 
@@ -264,12 +264,12 @@ test('BODY_ASSETS calibration matches wheelbase/arch proportions and Miata defau
   // Verify calibrated wheel diameter % for all 3 cars are updated above old undersized values
   const assets = app.run('BODY_ASSETS.map(a => ({ file: a.file, dia: a.dia, cy: a.cy, wb: a.wb }))');
   const byFile = Object.fromEntries(assets.map(a => [a.file, a]));
-  assert.ok(byFile['body-miata.webp'].dia >= 15.3 && byFile['body-miata.webp'].dia <= 16.0);
-  assert.ok(byFile['body-gti.webp'].dia >= 13.9 && byFile['body-gti.webp'].dia <= 14.5);
-  assert.ok(byFile['body-sonic.webp'].dia >= 14.6 && byFile['body-sonic.webp'].dia <= 15.3);
-  assert.equal(byFile['body-miata.webp'].wb, 2265);
-  assert.equal(byFile['body-gti.webp'].wb, 2631);
-  assert.equal(byFile['body-sonic.webp'].wb, 2525);
+  assert.ok(byFile['assets/body-miata.webp'].dia >= 15.3 && byFile['assets/body-miata.webp'].dia <= 16.0);
+  assert.ok(byFile['assets/body-gti.webp'].dia >= 13.9 && byFile['assets/body-gti.webp'].dia <= 14.5);
+  assert.ok(byFile['assets/body-sonic.webp'].dia >= 14.6 && byFile['assets/body-sonic.webp'].dia <= 15.3);
+  assert.equal(byFile['assets/body-miata.webp'].wb, 2265);
+  assert.equal(byFile['assets/body-gti.webp'].wb, 2631);
+  assert.equal(byFile['assets/body-sonic.webp'].wb, 2525);
 });
 
 test('graceful onerror fallbacks render independent procedural rotor, caliper, and wheel SVGs when assets are missing', () => {
@@ -319,14 +319,14 @@ test('rotor style selector swaps assets, persists per car with normalizeDb defau
   assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'x', fitment: { rotorStyle: 'slotted' } }] }).vehicles[0].fitment.rotorStyle"), 'slotted');
 
   // Asset mapping by rotor style
-  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'blank' })"), 'rotor-blank.webp');
-  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'slotted' })"), 'rotor-slotted.webp');
-  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'drilled' })"), 'rotor.webp');
-  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'unknown' })"), 'rotor-blank.webp');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'blank' })"), 'assets/rotor-blank.webp');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'slotted' })"), 'assets/rotor-slotted.webp');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'drilled' })"), 'assets/rotor.webp');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'unknown' })"), 'assets/rotor-blank.webp');
 
   // Fitment UI shows Blank / Slotted / Drilled chips with active chip and swaps rendered rotor layer src
   app.raw("pitSection = 'fitment'");
-  for (const [style, label, file] of [['slotted', 'Slotted', 'rotor-slotted.webp'], ['blank', 'Blank', 'rotor-blank.webp'], ['drilled', 'Drilled', 'rotor.webp']]) {
+  for (const [style, label, file] of [['slotted', 'Slotted', 'assets/rotor-slotted.webp'], ['blank', 'Blank', 'assets/rotor-blank.webp'], ['drilled', 'Drilled', 'assets/rotor.webp']]) {
     app.raw(`saveFit('rotorStyle', '${style}')`);
     const html = app.run('views.tires(veh())');
     assert.match(html, new RegExp(`class="chip on" onclick="saveFit\\('rotorStyle','${style}'\\)">${label}<\\/button>`));

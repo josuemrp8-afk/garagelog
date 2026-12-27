@@ -45,33 +45,39 @@ function loadApp({ storeInit = {}, throwOnSet = false, visibilityState = 'visibl
   };
 }
 
-test('fitment asset paths point to existing repo-root files (no assets/ prefix)', () => {
+test('fitment asset paths point under assets/ and tracked files exist on disk (icons stay in root)', () => {
   const { run } = loadApp();
-  const bodyFiles = run('BODY_ASSETS.map(a => a.file)');
+  const bodyFiles = run('BODY_ASSETS.flatMap(a => [a.file, a.mask])');
   const fitAssets = run('FITMENT_ASSETS');
   const optAssets = run('OPTIONAL_FITMENT_ASSETS');
+  const rotorFiles = run('Object.values(ROTOR_ASSETS)');
+  const caliperFile = run('CALIPER_ASSET');
   for (const f of [...bodyFiles, ...fitAssets]) {
-    assert.ok(!f.startsWith('assets/'), `unexpected assets/ prefix: ${f}`);
+    assert.ok(f.startsWith('assets/'), `expected assets/ prefix: ${f}`);
     assert.ok(fs.existsSync(path.join(ROOT, f)), `missing asset file on disk: ${f}`);
   }
-  for (const f of optAssets) {
-    assert.ok(!f.startsWith('assets/'), `unexpected assets/ prefix: ${f}`);
+  for (const f of [...optAssets, ...rotorFiles, caliperFile]) {
+    assert.ok(f.startsWith('assets/'), `expected assets/ prefix: ${f}`);
   }
-  assert.equal(run("wheelAssetFor({ style: 'six' })"), 'wheel-6spoke-bronze.webp');
-  assert.equal(run("wheelAssetFor({ style: 'split5' })"), 'wheel-split5-bronze.webp');
-  assert.equal(run("wheelAssetFor({ style: 'five' })"), 'wheel-5spoke-silver.webp');
-  assert.equal(run("wheelAssetFor({ style: 'mesh' })"), 'wheel-mesh-gunmetal.webp');
-  assert.equal(run("wheelAssetFor({ style: 'multi' })"), 'wheel-multi-white.webp');
+  assert.equal(run("wheelAssetFor({ style: 'six' })"), 'assets/wheel-6spoke-bronze.webp');
+  assert.equal(run("wheelAssetFor({ style: 'split5' })"), 'assets/wheel-split5-bronze.webp');
+  assert.equal(run("wheelAssetFor({ style: 'five' })"), 'assets/wheel-5spoke-silver.webp');
+  assert.equal(run("wheelAssetFor({ style: 'mesh' })"), 'assets/wheel-mesh-gunmetal.webp');
+  assert.equal(run("wheelAssetFor({ style: 'multi' })"), 'assets/wheel-multi-white.webp');
   assert.equal(run("wheelAssetFor({ style: 'dish' })"), null);
-  // Rendered stage uses root-relative WebP and body JPEG
+  // App icons and manifest stay in root
+  for (const f of ['manifest.json', 'icon.svg', 'icon-maskable.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
+    assert.ok(fs.existsSync(path.join(ROOT, f)), `missing root app file: ${f}`);
+  }
+  // Rendered stage uses assets/ WebP paths and mask-image URLs
   const db = {
     sel: 'm1', tab: 'tires', experimental: true, ts: 1,
     vehicles: [{ id: 'm1', name: 'Miata', odo: 90000, info: { year: '2001', make: 'MAZDA', model: 'MX-5' }, logs: [], reminders: [], tires: [], checks: [] }]
   };
   const html = loadApp({ storeInit: { 'garagelog.db': JSON.stringify(db) } }).run("(pitSection = 'fitment', views.tires(veh()))");
-  assert.match(html, /src="body-miata\.webp"/);
-  assert.match(html, /mask-miata\.webp/);
-  assert.doesNotMatch(html, /src="assets\//);
+  assert.match(html, /src="assets\/body-miata\.webp"/);
+  assert.match(html, /mask-image:url\(assets\/mask-miata\.webp\)/);
+  assert.match(html, /-webkit-mask-image:url\(assets\/mask-miata\.webp\)/);
 });
 
 test('corrupt localStorage JSON does not crash startup', () => {
@@ -120,7 +126,7 @@ test('2013 Sonic 1.4T matches fitment body asset and colors, not 1.8L auto servi
   const sonic14 = { info: { year: '2013', make: 'CHEVROLET', model: 'Sonic', engine: '1.4L Turbo', trans: 'Manual' } };
   assert.equal(run(`is2013SonicModel(${JSON.stringify(sonic14)})`), true);
   assert.equal(run(`is2013Sonic(${JSON.stringify(sonic14)})`), false);
-  assert.equal(run(`BODY_ASSETS.find(x => x.match(${JSON.stringify(sonic14)}))?.file`), 'body-sonic.webp');
+  assert.equal(run(`BODY_ASSETS.find(x => x.match(${JSON.stringify(sonic14)}))?.file`), 'assets/body-sonic.webp');
   assert.ok(run(`FACTORY_COLORS.find(x => x.match(${JSON.stringify(sonic14)}))?.colors.length`) > 0);
 });
 
@@ -212,11 +218,13 @@ test('nextUpFor picks earliest due reminder for a single vehicle', () => {
   assert.equal(run('nextUpFor(veh()).r.name'), 'Coolant');
 });
 
-test('sw.js bumps cache to v6 with image caching and index.html has mobile-web-app-capable', () => {
+test('sw.js bumps cache to v7 with image caching and index.html has mobile-web-app-capable', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /garagelog-v6/);
+  assert.match(sw, /garagelog-v7/);
   assert.match(sw, /icon-maskable-512\.png/);
   assert.match(sw, /IMG_RE/);
+  const appSrc = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.match(appSrc, /caches\.open\('garagelog-v7'\)/);
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.match(html, /name="mobile-web-app-capable" content="yes"/);
 });

@@ -31,6 +31,15 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
   - Body assets JPG→WebP; `tests/phase1-fitment.test.js`.
   - Test suite: **55/55 passing** (was 36).
 
+### Dec 27, 2026 (Move fitment assets into `assets/` library folder)
+- **Asset library folder (`assets/`):**
+  - Moved tracked fitment WebPs (`body-*.webp`, `mask-*.webp`, `wheel-6spoke-bronze.webp`, `wheel-split5-bronze.webp`) into `assets/` while keeping PWA icons and `manifest.json` in repo root.
+  - Updated all fitment asset references in `app.js` (`FITMENT_ASSETS`, `OPTIONAL_FITMENT_ASSETS`, `BODY_ASSETS`, `WHEEL_PHOTO_MAP`, `ROTOR_ASSETS`, `CALIPER_ASSET`, and the `mask-image` / `-webkit-mask-image` URLs driven by `CALIPER_ASSET` and `a.mask`) to `assets/...`.
+  - Bumped Service Worker cache version to `garagelog-v7` in `sw.js` and `warmFitmentAssets()` in `app.js`.
+  - Added `assets/README.md` documenting naming conventions, image specs (`520px` straight-on circular alpha for wheels/rotors/calipers; `1100x622` wheels-removed side profiles + paint masks for bodies), and how to add and register new assets in `app.js`.
+  - **GitHub migration note:** Existing root fitment assets (including any loose optional wheel/rotor/caliper WebPs uploaded to root on GitHub) must be moved into `assets/` on GitHub — Josue drags the `assets/` folder in, and old root copies can be deleted.
+- **Tests:** Updated `tests/audit-and-perf.test.js` and `tests/phase1-fitment.test.js` to assert `assets/` paths, on-disk presence of tracked assets, root location of app icons/manifest, and `garagelog-v7` cache bump (**60/60 passing**).
+
 ### Dec 27, 2026 (Rotor style selector: Blank / Slotted / Drilled)
 - **Per-car rotor style selector (`app.js`):**
   - Added `rotorStyle` (`'blank' | 'slotted' | 'drilled'`) to per-car fitment state with `normalizeDb` validation (and preset save/load support), defaulting to `'slotted'` for the 2001 Miata reference setup (`MIATA_REF_FIT`) and `'blank'` for all other cars.
