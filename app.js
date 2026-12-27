@@ -3,6 +3,7 @@ const KEY = 'garagelog.db';
 const POS = ['FL', 'FR', 'RL', 'RR'];
 const SET_PRESETS = ['Summer Tires', 'Winter Tires', 'All-Season Tires', 'Track Tires', 'Storage Tires'];
 const POS_NAME = { FL: 'Front Left', FR: 'Front Right', RL: 'Rear Left', RR: 'Rear Right', Stored: 'Stored', Retired: 'Retired' };
+const MOD_CATS = ['Cooling', 'Suspension', 'Brakes', 'Wheels/Tires', 'Engine', 'Exterior', 'Interior', 'Other'];
 const TABS = [['home', 'home', 'Home'], ['log', 'wrench', 'Log'], ['tires', 'flag', 'Pit Stop'], ['miles', 'records', 'Records'], ['car', 'car', 'Garage']];
 // Inline line icons (Lucide-style, stroke only) — no emoji anywhere in the UI.
 const ICONS = {
@@ -15,7 +16,8 @@ const ICONS = {
   records: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
   pencil: '<path d="M17 3.5a2.8 2.8 0 1 1 4 4L8 20.5l-5 1 1-5z"/>',
   home: '<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
-  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  link: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5"/>'
 };
 const icon = (name, size = 22) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -323,7 +325,7 @@ function normalizeDb(d) {
     v.id = safeId(v.id); while (seen.has(v.id)) v.id = uid(); seen.add(v.id);
     v.name = String(v.name || 'Car'); v.vin = String(v.vin || ''); v.odo = +v.odo || 0; v.ts = +v.ts || 0;
     if (!v.info || typeof v.info !== 'object') v.info = {};
-    for (const k of ['logs', 'reminders', 'tires', 'checks']) if (!Array.isArray(v[k])) v[k] = [];
+    for (const k of ['logs', 'reminders', 'tires', 'checks', 'mods']) if (!Array.isArray(v[k])) v[k] = [];
     v.color = CAR_COLORS.includes(v.color) ? v.color : CAR_COLORS[0];
     v.notes = String(v.notes || ''); v.milesPerYear = Math.max(0, +v.milesPerYear || 0);
     v.photo = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v.photo || '') && v.photo.length < 700000 ? v.photo : '';
@@ -365,6 +367,15 @@ function normalizeDb(d) {
     for (const l of v.logs) { l.id = safeId(l.id); l.type = String(l.type || ''); l.date = String(l.date || ''); l.odo = +l.odo || 0; }
     for (const r of v.reminders) { r.id = safeId(r.id); r.name = String(r.name || ''); r.mi = +r.mi || 0; r.mo = +r.mo || 0; r.guide = /^https?:\/\//i.test(r.guide || '') ? String(r.guide) : ''; }
     v.checks = v.checks.filter(c => c && typeof c === 'object').map(c => ({ id: safeId(c.id), text: String(c.text || ''), done: !!c.done })).filter(c => c.text);
+    v.mods = v.mods.filter(m => m && typeof m === 'object' && String(m.name || '').trim()).map(m => ({
+      id: safeId(m.id), name: String(m.name).trim().slice(0, 120),
+      cat: MOD_CATS.includes(m.cat) ? m.cat : 'Other',
+      part: String(m.part || '').trim().slice(0, 120),
+      url: normalizeModUrl(m.url) || '',
+      date: /^\d{4}-\d{2}-\d{2}$/.test(m.date || '') ? m.date : '',
+      odo: Math.max(0, +m.odo || 0),
+      notes: String(m.notes || '').slice(0, 1000)
+    }));
     for (const t of v.tires) { t.id = safeId(t.id); t.set = String(t.set || ''); if (!Array.isArray(t.hist)) t.hist = []; if (!['Stored', 'Retired', ...POS].includes(t.pos)) t.pos = 'Stored'; t.tread = t.tread == null ? null : Math.max(0, Math.min(20, +t.tread || 0)); t.psi = t.psi == null ? null : Math.max(0, Math.min(80, +t.psi || 0)); }
     return v;
   });
@@ -561,7 +572,7 @@ $('#addveh').onclick = addVehicle;
 function addVehicle() {
   const name = prompt('Car nickname (e.g. "Miata"):');
   if (!name) return;
-  const v = { id: uid(), name, vin: '', odo: 0, info: {}, logs: [], reminders: [], tires: [], checks: [], color: CAR_COLORS[db.vehicles.length % CAR_COLORS.length], notes: '', milesPerYear: 0 };
+  const v = { id: uid(), name, vin: '', odo: 0, info: {}, logs: [], reminders: [], tires: [], checks: [], mods: [], color: CAR_COLORS[db.vehicles.length % CAR_COLORS.length], notes: '', milesPerYear: 0 };
   db.vehicles.push(v); db.sel = v.id; db.tab = 'car'; save(); render();
 }
 
@@ -1365,6 +1376,93 @@ function fitmentView(v) {
     ${(defaultPresets.length || presets.length) ? `<div class="chips" style="margin-top:6px">${defaultPresets.map(p => `<button class="chip" onclick="loadDefaultFitPreset('${p.id}')">${esc(p.name)}</button>`).join('')}${presets.map(p => `<span style="display:inline-flex;align-items:center;gap:2px"><button class="chip" onclick="loadFitPreset('${p.id}')">${esc(p.name)}</button><button class="del" onclick="delFitPreset('${p.id}')" aria-label="delete ${esc(p.name)}">✕</button></span>`).join('')}</div>` : ''}
     <div class="mu" style="margin-top:6px">Calculated: diameter, sidewall, speedo %, poke, inner clearance, pinch-weld drop. Visual estimate: fender tuck, rotor/caliper appearance, finish/paint tint.</div></div>`;
 }
+
+// ---- Mods: per-car record of installed parts, for reordering at a glance ----
+let modQuery = '', modCat = 'All', editingModId = null;
+function normalizeModUrl(raw) {
+  const t = String(raw ?? '').trim();
+  if (!t) return '';
+  if (/\s/.test(t)) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !/^https?:\/\//i.test(t)) return null;
+  const full = /^https?:\/\//i.test(t) ? t : 'https://' + t.replace(/^\/\//, '');
+  const m = full.match(/^(https?):\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?([/?#]\S*)?$/i);
+  return m ? full : null;
+}
+const modDomain = url => (String(url || '').match(/^https?:\/\/(?:www\.)?([^/?#:]+)/i) || [])[1] || '';
+function filterMods(mods, query, cat) {
+  const q = String(query || '').trim().toLowerCase();
+  return (mods || []).filter(m => (cat === 'All' || m.cat === cat) &&
+    (!q || [m.name, m.part, m.notes, m.cat, modDomain(m.url)].join(' ').toLowerCase().includes(q)));
+}
+function buildMod(f, existing) {
+  const name = String(f.name || '').trim();
+  if (!name) return null;
+  const url = normalizeModUrl(f.url);
+  if (url === null) return null;
+  return {
+    id: existing?.id || uid(), name: name.slice(0, 120),
+    cat: MOD_CATS.includes(f.cat) ? f.cat : 'Other',
+    part: String(f.part || '').trim().slice(0, 120), url,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(f.date || '') ? f.date : '',
+    odo: Math.max(0, parseMileage(String(f.odo || '').replace(/[^0-9,]/g, '')) || 0),
+    notes: String(f.notes || '').trim().slice(0, 1000)
+  };
+}
+function setModCat(cat) { modCat = cat; render(); }
+function setModQuery(el) {
+  modQuery = el.value;
+  const slot = $('#modlist');
+  if (slot) slot.innerHTML = modCards(veh());
+}
+function toggleEditMod(id) { editingModId = editingModId === id ? null : id; render(); }
+function saveMod(e, id) {
+  e.preventDefault();
+  const v = veh(), f = Object.fromEntries(new FormData(e.target));
+  if (!String(f.name || '').trim()) return toast('Give the mod a name.');
+  if (normalizeModUrl(f.url) === null) return toast('That product link does not look like a web address. Paste the full link, or leave it blank.');
+  const existing = id ? v.mods.find(m => m.id === id) : null;
+  const mod = buildMod(f, existing);
+  if (existing) Object.assign(existing, mod); else v.mods.push(mod);
+  editingModId = null; save(); render();
+}
+function delMod(id) {
+  const v = veh(), m = v.mods.find(x => x.id === id);
+  if (m && confirm('Delete mod "' + m.name + '"?')) { v.mods = v.mods.filter(x => x.id !== id); save(); render(); }
+}
+function modForm(m) {
+  const x = m || {};
+  return `<form onsubmit="saveMod(event${m ? `,'${m.id}'` : ''})" style="margin-top:8px">
+    <label class="mu">Name<input name="name" required placeholder="e.g. Supermiata QMAX Coolant Reroute" value="${esc(x.name || '')}"></label>
+    <div class="grid"><label class="mu">Category<select name="cat">${MOD_CATS.map(c => `<option ${c === x.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    <label class="mu">Brand / part #<input name="part" placeholder="e.g. Stant 45849" value="${esc(x.part || '')}"></label></div>
+    <label class="mu">Product link — paste where you got it (optional)<input name="url" inputmode="url" placeholder="https://…" value="${esc(x.url || '')}"></label>
+    <div class="grid"><label class="mu">Installed date (optional)<input name="date" type="date" value="${esc(x.date || '')}"></label>
+    <label class="mu">Installed at miles (optional)<input name="odo" type="text" inputmode="numeric" pattern="[0-9]+(,[0-9]{3})*" oninput="formatMileage(this)" placeholder="Mileage" value="${x.odo ? mileageValue(x.odo) : ''}"></label></div>
+    <label class="mu">Reorder notes<textarea name="notes" rows="2" placeholder="Replacement part #s, gotchas…">${esc(x.notes || '')}</textarea></label>
+    <div style="margin-top:6px"><button>${m ? 'Save changes' : 'Save mod'}</button>${m ? ` <button type="button" class="sec" onclick="toggleEditMod('${m.id}')">Cancel</button>` : ''}</div></form>`;
+}
+function modCard(m) {
+  const meta = [m.part, m.date && 'installed ' + m.date, m.odo && fmt(m.odo) + ' mi', m.url && modDomain(m.url)].filter(Boolean).join(' · ');
+  return `<div class="card"><div class="row"><h3>${esc(m.name)}</h3><span class="tag none">${esc(m.cat)}</span></div>
+    ${meta ? `<div class="mu">${esc(meta)}</div>` : ''}
+    ${m.notes ? `<div class="modnote"><b>Reorder:</b> ${esc(m.notes)}</div>` : ''}
+    <div class="row" style="margin-top:8px"><span>${m.url ? `<a class="linkbtn" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${icon('link', 14)} Product page</a>` : ''}</span>
+    <span><button class="sec" onclick="toggleEditMod('${m.id}')">Edit</button> <button class="del" onclick="delMod('${m.id}')">Delete</button></span></div>
+    ${editingModId === m.id ? modForm(m) : ''}</div>`;
+}
+function modCards(v) {
+  const list = filterMods(v.mods, modQuery, modCat);
+  if (!v.mods.length) return '<div class="card mu">No mods yet. Add the parts already on the car — reroutes, coilovers, wheels — with the link you bought them from and any reorder notes, so the next parts order answers itself.</div>';
+  return list.length ? list.map(modCard).join('') : '<div class="card mu">No mods match that search.</div>';
+}
+function modsSection(v) {
+  return `<h2>Mods — ${esc(v.name)}</h2>
+    <input type="search" placeholder="Search mods or part numbers…" value="${esc(modQuery)}" oninput="setModQuery(this)" aria-label="Search mods">
+    <div class="chips" style="margin-top:8px">${['All', ...MOD_CATS].map(c => `<button class="chip ${modCat === c ? 'on' : ''}" onclick="setModCat('${c}')">${c}</button>`).join('')}</div>
+    <div id="modlist">${modCards(v)}</div>
+    <div class="card"><details ${v.mods.length ? '' : 'open'}><summary><b>+ Add mod</b></summary>${modForm(null)}</details></div>`;
+}
+
 const views = {
   all() {
     if (db.tab === 'home') {
@@ -1528,6 +1626,7 @@ const views = {
       ${rows.length ? `<div class="car" style="margin-top:10px">${rows.map(([k, x]) => `<div><span>${k}</span><br>${esc(x)}</div>`).join('')}</div>` : ''}
       <label class="mu" style="display:block;margin-top:10px"><input type="checkbox" style="width:auto" ${db.experimental ? 'checked' : ''} onchange="setExperimental(this.checked)"> Experimental features (fitment visualizer in Pit Stop)</label>
       <div style="margin-top:10px"><button class="sec" onclick="renameCar()">Rename</button> <button class="del" onclick="delCar()">Delete car</button></div></div>
+      ${modsSection(v)}
       ${backupCards()}`;
   }
 };

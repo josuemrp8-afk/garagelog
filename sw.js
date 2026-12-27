@@ -1,4 +1,4 @@
-const C = 'garagelog-v8';
+const C = 'garagelog-v9';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.svg', 'icon-maskable.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 const ASSET_RE = /(?:^|\/)assets\/[^/]+\.js$/i;
 const IMG_RE = /\.(png|jpe?g|svg|ico)$/i;
