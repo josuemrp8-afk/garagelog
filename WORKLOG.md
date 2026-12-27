@@ -6,6 +6,28 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
 
 ## Done
 
+### Dec 27, 2026 (Mods section, branch `feat/mods-section`)
+- Per-car **Mods** section in the Garage tab (below the car card, above
+  backup): record installed parts so reordering/maintenance questions
+  answer at a glance. Prompted by the Miata's Supermiata QMAX reroute
+  changing which thermostat to order.
+- Each mod: name (required), category (Cooling/Suspension/Brakes/
+  Wheels-Tires/Engine/Exterior/Interior/Other), brand/part #, optional
+  product link (user pastes where they got it; bare domains normalized
+  to https, non-http schemes rejected), installed date/miles, reorder
+  notes shown prominently on the card. Card shows store domain +
+  "Product page" button (new tab) only when a link is saved.
+- Search (name/part/notes/category/domain) + category filter chips;
+  add/edit/delete forms follow existing patterns; all user text escaped.
+- Local-first: `vehicle.mods` in the existing db, so localStorage, Gist
+  sync, and export/import include it automatically. No seeded sample
+  mods — empty state prompts for the first one. Not behind Experimental
+  (core records feature, Josue-approved mockup).
+- `sw.js` cache bumped to `garagelog-v9`; `tests/mods.test.js` added
+  (normalize/sanitize, URL rules, build/filter, render/link-button,
+  empty state, XSS escaping, delete/export shape). **70/70 passing**
+  (was 62).
+
 ### Through Dec 23, 2026 (Muse, PRs #1–26)
 - Audit + bug fixes, per-vehicle merge sync, SW hardening, All Cars,
   UI overhaul (dark gradient, no gamification/emoji), tire corner diagram,

@@ -251,9 +251,9 @@ test('nextUpFor picks earliest due reminder for a single vehicle', () => {
   assert.equal(run('nextUpFor(veh()).r.name'), 'Coolant');
 });
 
-test('sw.js bumps cache to v8 with runtime asset module caching, removes webp precache/warming, and index.html loads no asset JS', () => {
+test('sw.js bumps cache to v9 with runtime asset module caching, removes webp precache/warming, and index.html loads no asset JS', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /garagelog-v8/);
+  assert.match(sw, /garagelog-v9/);
   assert.match(sw, /icon-maskable-512\.png/);
   assert.match(sw, /ASSET_RE/);
   assert.doesNotMatch(sw, /webp/i);
