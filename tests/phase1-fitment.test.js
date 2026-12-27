@@ -128,3 +128,111 @@ test('fitment presets save, load, delete, and normalize cleanly', () => {
   app.raw(`delFitPreset('${pid}')`);
   assert.equal(app.run('veh().fitmentPresets.length'), 0);
 });
+
+test('photo wheel is default mode, maps styles to photo assets (dish stays procedural), and tints finishes', () => {
+  const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' });
+  const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] });
+  // Photo wheel is default; explicit proc survives normalize
+  assert.equal(app.run('veh().fitment.wheelMode'), 'photo');
+  assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'x', fitment: { wheelMode: 'proc' } }] }).vehicles[0].fitment.wheelMode"), 'proc');
+  // Style -> asset mapping
+  const expected = {
+    six: 'wheel-6spoke-bronze.webp',
+    split5: 'wheel-split5-bronze.webp',
+    five: 'wheel-5spoke-silver.webp',
+    mesh: 'wheel-mesh-gunmetal.webp',
+    multi: 'wheel-multi-white.webp',
+    dish: null
+  };
+  for (const [style, file] of Object.entries(expected)) {
+    assert.equal(app.run(`wheelAssetFor({ style: '${style}' })`), file);
+  }
+  // Finish filter: native finish -> 'none', alternate finish -> CSS filter
+  assert.equal(app.run("wheelFinishFilter('six', '#b08d57')"), 'none');
+  assert.equal(app.run("wheelFinishFilter('five', '#c0c6ce')"), 'none');
+  assert.equal(app.run("wheelFinishFilter('mesh', '#4a5058')"), 'none');
+  assert.equal(app.run("wheelFinishFilter('multi', '#f2f2f2')"), 'none');
+  assert.match(app.run("wheelFinishFilter('six', '#15181d')"), /brightness\(/);
+  assert.match(app.run("wheelFinishFilter('five', '#b08d57')"), /sepia\(/);
+  assert.equal(app.run("wheelFinishFilter('dish', '#15181d')"), 'none');
+  // Dish stays procedural SVG even when wheelMode is photo
+  app.raw("pitSection = 'fitment'; saveFit('style', 'dish')");
+  const dishHtml = app.run('views.tires(veh())');
+  assert.match(dishHtml, /id="fit-wr"[^>]*><svg viewBox="0 0 200 200"/);
+});
+
+test('caliper-white.webp renders behind photo wheel with color mask tint, front-trailing mirror, and rotor sizing', () => {
+  const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' }, { style: 'six', wheelMode: 'photo', caliper: '#f5c518' });
+  const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] });
+  const html = app.run("(pitSection = 'fitment', views.tires(veh()))");
+  const wrStart = html.indexOf('id="fit-wr"');
+  const wfStart = html.indexOf('id="fit-wf"');
+  const bodyStart = html.indexOf('id="fit-body"');
+  const wrBlock = html.slice(wrStart, wfStart);
+  const wfBlock = html.slice(wfStart, bodyStart);
+
+  // Caliper layer appears BEFORE wheel img in both rear and front containers
+  assert.ok(wrBlock.indexOf('caliper-white.webp') > 0 && wrBlock.indexOf('caliper-white.webp') < wrBlock.indexOf('wheel-6spoke-bronze.webp'));
+  assert.ok(wfBlock.indexOf('caliper-white.webp') > 0 && wfBlock.indexOf('caliper-white.webp') < wfBlock.indexOf('wheel-6spoke-bronze.webp'));
+  // Tinted with selected caliper color via multiply + mask-image
+  assert.match(wrBlock, /background:#f5c518;mix-blend-mode:multiply/);
+  assert.match(wrBlock, /mask-image:url\(caliper-white\.webp\)/);
+  // Front trailing (mirrored scaleX(-1)), rear leading (unmirrored)
+  assert.equal(app.run("caliperMirrorFor('front')"), true);
+  assert.equal(app.run("caliperMirrorFor('rear')"), false);
+  assert.match(wfBlock, /transform:scaleX\(-1\)/);
+  assert.doesNotMatch(wrBlock, /transform:scaleX\(-1\)/);
+  // Rotor sizing scales proportionally with rotorMm / tireDiaMm
+  const rMiata = app.run("rotorSizePct({ dia: 15, tireW: 205, tireA: 50 }, 255)");
+  const rGti = app.run("rotorSizePct({ dia: 18, tireW: 225, tireA: 40 }, 340)");
+  assert.ok(rMiata >= 48 && rMiata <= 54, `expected Miata rotor % ~50.5, got ${rMiata}`);
+  assert.ok(rGti > rMiata && rGti <= 68, `expected GTI rotor % > Miata, got ${rGti}`);
+});
+
+test('BODY_ASSETS calibration matches wheelbase/arch proportions and Miata defaults to reference setup', () => {
+  const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' });
+  const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] });
+  // Default Miata fitment replicates Josue's car
+  const f = app.run('veh().fitment');
+  assert.equal(f.dia, 15);
+  assert.equal(f.width, 7.5);
+  assert.equal(f.offset, 35);
+  assert.equal(f.tireW, 205);
+  assert.equal(f.tireA, 50);
+  assert.equal(f.style, 'six');
+  assert.equal(f.wheelMode, 'photo');
+  assert.equal(f.finish, '#b08d57');
+  assert.equal(f.drop, 30);
+
+  // Built-in default preset restores reference setup cleanly without polluting user presets
+  app.raw("saveFit('dia', 17); saveFit('drop', 0); saveFit('style', 'mesh')");
+  assert.equal(app.run('veh().fitment.dia'), 17);
+  app.raw("loadDefaultFitPreset('miata-ref')");
+  assert.equal(app.run('veh().fitment.dia'), 15);
+  assert.equal(app.run('veh().fitment.width'), 7.5);
+  assert.equal(app.run('veh().fitment.style'), 'six');
+  assert.equal(app.run('veh().fitment.drop'), 30);
+  assert.equal(app.run('veh().fitmentPresets.length'), 0);
+
+  // Verify calibrated wheel diameter % for all 3 cars are updated above old undersized values
+  const assets = app.run('BODY_ASSETS.map(a => ({ file: a.file, dia: a.dia, cy: a.cy, wb: a.wb }))');
+  const byFile = Object.fromEntries(assets.map(a => [a.file, a]));
+  assert.ok(byFile['body-miata.webp'].dia >= 15.3 && byFile['body-miata.webp'].dia <= 16.0);
+  assert.ok(byFile['body-gti.webp'].dia >= 13.9 && byFile['body-gti.webp'].dia <= 14.5);
+  assert.ok(byFile['body-sonic.webp'].dia >= 14.6 && byFile['body-sonic.webp'].dia <= 15.3);
+  assert.equal(byFile['body-miata.webp'].wb, 2265);
+  assert.equal(byFile['body-gti.webp'].wb, 2631);
+  assert.equal(byFile['body-sonic.webp'].wb, 2525);
+});
+
+test('graceful onerror fallbacks render procedural brake/wheel SVGs when upcoming photo assets are missing', () => {
+  const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' }, { style: 'five', wheelMode: 'photo', caliper: '#1f6fd7' });
+  const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] });
+  const calSvg = app.run(`(() => { const p = { style: { transform: 'scaleX(-1)' }, innerHTML: '' }; caliperImgFallback({ parentElement: p }, 'front'); return { tf: p.style.transform, html: p.innerHTML }; })()`);
+  assert.equal(calSvg.tf, '');
+  assert.match(calSvg.html, /<svg viewBox="0 0 200 200"/);
+  assert.match(calSvg.html, /#1f6fd7/);
+  const whlHtml = app.run(`(() => { const p = { id: 'fit-wf', innerHTML: '' }; wheelImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
+  assert.match(whlHtml, /<svg viewBox="0 0 200 200"/);
+  assert.match(whlHtml, /#1f6fd7/);
+});

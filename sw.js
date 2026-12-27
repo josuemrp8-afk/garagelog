@@ -1,4 +1,4 @@
-const C = 'garagelog-v5';
+const C = 'garagelog-v6';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.svg', 'icon-maskable.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 const IMG_RE = /\.(png|jpe?g|webp|svg|ico)$/i;
 self.addEventListener('install', e => {
