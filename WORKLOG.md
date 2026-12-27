@@ -31,6 +31,14 @@ context: `garagelog-handover.md`. Vision/phases: `ROADMAP.md`.
   - Body assets JPG→WebP; `tests/phase1-fitment.test.js`.
   - Test suite: **55/55 passing** (was 36).
 
+### Dec 27, 2026 (Rotor style selector: Blank / Slotted / Drilled)
+- **Per-car rotor style selector (`app.js`):**
+  - Added `rotorStyle` (`'blank' | 'slotted' | 'drilled'`) to per-car fitment state with `normalizeDb` validation (and preset save/load support), defaulting to `'slotted'` for the 2001 Miata reference setup (`MIATA_REF_FIT`) and `'blank'` for all other cars.
+  - Added Blank / Slotted / Drilled chips in Fitment controls (`fitmentView`) alongside brake/caliper options.
+  - Mapped rotor styles via `ROTOR_ASSETS` (`blank` → `rotor-blank.webp`, `slotted` → `rotor-slotted.webp`, `drilled` → `rotor.webp`) and added `rotor-slotted.webp` + `rotor-blank.webp` to `OPTIONAL_FITMENT_ASSETS`.
+  - Updated `rotorLayerHtml`, `buildRotorSvg` / `rotorImgFallback`, and procedural `buildWheelSvg` (via shared `rotorDetailSvg`) so both photo rotor layers and `onerror`/parametric SVGs reflect the selected rotor style while keeping layer order, rotor tint isolation, sizing, and live `previewFit` `.fit-brake` updates intact.
+- **Tests:** Updated and expanded `tests/phase1-fitment.test.js` with coverage for rotor style chips, asset swapping, `normalizeDb` defaults/validation, per-car persistence, presets, and style-aware procedural rotor fallbacks (**60/60 passing**).
+
 ### Dec 27, 2026 (True 3-layer wheel stack: wheel / caliper / rotor)
 - **Split brake layers behind photo wheels (`app.js`):**
   - Replaced combined `caliper-white.webp` (+ polygon `clip-path` workaround) with a true 3-layer stack inside each photo wheel container:

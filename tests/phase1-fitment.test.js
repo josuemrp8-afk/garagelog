@@ -161,7 +161,7 @@ test('photo wheel is default mode, maps styles to photo assets (dish stays proce
   assert.match(dishHtml, /id="fit-wr"[^>]*><svg viewBox="0 0 200 200"/);
 });
 
-test('3-layer wheel stack renders separate rotor.webp + tinted caliper-only-white.webp behind photo wheel', () => {
+test('3-layer wheel stack renders separate rotor asset + tinted caliper-only-white.webp behind photo wheel', () => {
   const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' }, { style: 'six', wheelMode: 'photo', caliper: '#f5c518' });
   const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata] });
   const html = app.run("(pitSection = 'fitment', views.tires(veh()))");
@@ -171,22 +171,25 @@ test('3-layer wheel stack renders separate rotor.webp + tinted caliper-only-whit
   const wrBlock = html.slice(wrStart, wfStart);
   const wfBlock = html.slice(wfStart, bodyStart);
 
-  // Optional asset list uses split rotor.webp + caliper-only-white.webp (no combined caliper-white.webp)
+  // Optional asset list warms all 3 rotor variants + caliper-only-white.webp (no combined caliper-white.webp)
   const opt = app.run('OPTIONAL_FITMENT_ASSETS');
   assert.ok(opt.includes('rotor.webp'));
+  assert.ok(opt.includes('rotor-slotted.webp'));
+  assert.ok(opt.includes('rotor-blank.webp'));
   assert.ok(opt.includes('caliper-only-white.webp'));
   assert.ok(!opt.includes('caliper-white.webp'));
   assert.doesNotMatch(html, /caliper-white\.webp/);
 
   // Exact back-to-front 3-layer stack in both rear and front wheels: rotor -> caliper -> wheel photo
+  // Miata defaults to slotted rotors (rotor-slotted.webp)
   for (const [label, block] of [['rear', wrBlock], ['front', wfBlock]]) {
-    const rotIdx = block.indexOf('rotor.webp');
+    const rotIdx = block.indexOf('rotor-slotted.webp');
     const calIdx = block.indexOf('caliper-only-white.webp');
     const whlIdx = block.indexOf('wheel-6spoke-bronze.webp');
     assert.ok(rotIdx > 0 && calIdx > rotIdx && whlIdx > calIdx, `${label}: expected rotor < caliper < wheel order`);
     // Rotor layer has NO tint overlay, NO multiply blend, and NO mirror transform
     const rotorSection = block.slice(block.indexOf('class="fit-rotor"'), block.indexOf('class="fit-cal"'));
-    assert.match(rotorSection, /src="rotor\.webp"/);
+    assert.match(rotorSection, /src="rotor-slotted\.webp"/);
     assert.doesNotMatch(rotorSection, /mix-blend-mode:multiply/);
     assert.doesNotMatch(rotorSection, /#f5c518/);
     assert.doesNotMatch(rotorSection, /scaleX\(-1\)/);
@@ -242,16 +245,19 @@ test('BODY_ASSETS calibration matches wheelbase/arch proportions and Miata defau
   assert.equal(f.tireA, 50);
   assert.equal(f.style, 'six');
   assert.equal(f.wheelMode, 'photo');
+  assert.equal(f.rotorStyle, 'slotted');
   assert.equal(f.finish, '#b08d57');
   assert.equal(f.drop, 30);
 
   // Built-in default preset restores reference setup cleanly without polluting user presets
-  app.raw("saveFit('dia', 17); saveFit('drop', 0); saveFit('style', 'mesh')");
+  app.raw("saveFit('dia', 17); saveFit('drop', 0); saveFit('style', 'mesh'); saveFit('rotorStyle', 'drilled')");
   assert.equal(app.run('veh().fitment.dia'), 17);
+  assert.equal(app.run('veh().fitment.rotorStyle'), 'drilled');
   app.raw("loadDefaultFitPreset('miata-ref')");
   assert.equal(app.run('veh().fitment.dia'), 15);
   assert.equal(app.run('veh().fitment.width'), 7.5);
   assert.equal(app.run('veh().fitment.style'), 'six');
+  assert.equal(app.run('veh().fitment.rotorStyle'), 'slotted');
   assert.equal(app.run('veh().fitment.drop'), 30);
   assert.equal(app.run('veh().fitmentPresets.length'), 0);
 
@@ -292,4 +298,75 @@ test('graceful onerror fallbacks render independent procedural rotor, caliper, a
   const whlHtml = app.run(`(() => { const p = { id: 'fit-wf', innerHTML: '' }; wheelImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
   assert.match(whlHtml, /<svg viewBox="0 0 200 200"/);
   assert.match(whlHtml, /#1f6fd7/);
+});
+
+test('rotor style selector swaps assets, persists per car with normalizeDb defaults, and updates procedural fallback', () => {
+  const miata = makeCar('m', 'Miata', { year: '2001', make: 'MAZDA', model: 'MX-5' });
+  const gti = makeCar('g', 'GTI', { year: '2023', make: 'VOLKSWAGEN', model: 'Golf GTI' });
+  const sonic = makeCar('s', 'Sonic', { year: '2013', make: 'CHEVROLET', model: 'Sonic', engine: '1.8L', trans: 'Automatic' });
+  const app = loadApp({ sel: 'm', tab: 'tires', experimental: true, ts: 1, vehicles: [miata, gti, sonic] });
+
+  // Defaults: 2001 Miata -> 'slotted', all other cars -> 'blank'
+  assert.equal(app.run("db.vehicles.find(v => v.id === 'm').fitment.rotorStyle"), 'slotted');
+  assert.equal(app.run("db.vehicles.find(v => v.id === 'g').fitment.rotorStyle"), 'blank');
+  assert.equal(app.run("db.vehicles.find(v => v.id === 's').fitment.rotorStyle"), 'blank');
+
+  // normalizeDb validation: preserves valid styles and sanitizes invalid/missing values
+  assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'm', info: { year: '2001', make: 'MAZDA', model: 'MX-5' }, fitment: { rotorStyle: 'bogus' } }] }).vehicles[0].fitment.rotorStyle"), 'slotted');
+  assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'm', info: { year: '2001', make: 'MAZDA', model: 'MX-5' }, fitment: { rotorStyle: 'blank' } }] }).vehicles[0].fitment.rotorStyle"), 'blank');
+  assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'x', fitment: { rotorStyle: 'bogus' } }] }).vehicles[0].fitment.rotorStyle"), 'blank');
+  assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'x', fitment: { rotorStyle: 'drilled' } }] }).vehicles[0].fitment.rotorStyle"), 'drilled');
+  assert.equal(app.run("normalizeDb({ vehicles: [{ id: 'x', fitment: { rotorStyle: 'slotted' } }] }).vehicles[0].fitment.rotorStyle"), 'slotted');
+
+  // Asset mapping by rotor style
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'blank' })"), 'rotor-blank.webp');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'slotted' })"), 'rotor-slotted.webp');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'drilled' })"), 'rotor.webp');
+  assert.equal(app.run("rotorAssetFor({ rotorStyle: 'unknown' })"), 'rotor-blank.webp');
+
+  // Fitment UI shows Blank / Slotted / Drilled chips with active chip and swaps rendered rotor layer src
+  app.raw("pitSection = 'fitment'");
+  for (const [style, label, file] of [['slotted', 'Slotted', 'rotor-slotted.webp'], ['blank', 'Blank', 'rotor-blank.webp'], ['drilled', 'Drilled', 'rotor.webp']]) {
+    app.raw(`saveFit('rotorStyle', '${style}')`);
+    const html = app.run('views.tires(veh())');
+    assert.match(html, new RegExp(`class="chip on" onclick="saveFit\\('rotorStyle','${style}'\\)">${label}<\\/button>`));
+    const rotorImgs = html.match(/class="fit-rotor"[^>]*>\s*<img src="([^"]+)"/g) || [];
+    assert.equal(rotorImgs.length, 2, `${style}: expected 2 rotor layers (rear + front)`);
+    for (const tag of rotorImgs) assert.ok(tag.includes(`src="${file}"`), `${style}: expected ${file} in ${tag}`);
+  }
+
+  // Invalid saveFit value is ignored without corrupting state
+  app.raw("saveFit('rotorStyle', 'invalid')");
+  assert.equal(app.run('veh().fitment.rotorStyle'), 'drilled');
+
+  // Persisted independently per car and round-tripped through localStorage + normalizeDb
+  app.raw("db.sel = 'g'; saveFit('rotorStyle', 'slotted')");
+  const saved = JSON.parse(app.run("localStorage.getItem('garagelog.db')"));
+  const reloaded = loadApp(saved);
+  assert.equal(reloaded.run("db.vehicles.find(v => v.id === 'm').fitment.rotorStyle"), 'drilled');
+  assert.equal(reloaded.run("db.vehicles.find(v => v.id === 'g').fitment.rotorStyle"), 'slotted');
+  assert.equal(reloaded.run("db.vehicles.find(v => v.id === 's').fitment.rotorStyle"), 'blank');
+
+  // Presets persist and restore rotorStyle
+  app.raw("db.sel = 'm'; saveFit('rotorStyle', 'slotted'); saveFitPreset(); saveFit('rotorStyle', 'blank')");
+  assert.equal(app.run('veh().fitment.rotorStyle'), 'blank');
+  const pid = app.run('veh().fitmentPresets[0].id');
+  app.raw(`loadFitPreset('${pid}')`);
+  assert.equal(app.run('veh().fitment.rotorStyle'), 'slotted');
+
+  // Procedural rotor onerror fallback reflects blank / slotted / drilled styles
+  app.raw("saveFit('rotorStyle', 'blank')");
+  const blankSvg = app.run(`(() => { const p = { innerHTML: '' }; rotorImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
+  assert.doesNotMatch(blankSvg, /<line /);
+  assert.equal((blankSvg.match(/<circle /g) || []).length, 2);
+
+  app.raw("saveFit('rotorStyle', 'slotted')");
+  const slottedSvg = app.run(`(() => { const p = { innerHTML: '' }; rotorImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
+  assert.equal((slottedSvg.match(/<line /g) || []).length, 6);
+  assert.equal((slottedSvg.match(/<circle /g) || []).length, 2);
+
+  app.raw("saveFit('rotorStyle', 'drilled')");
+  const drilledSvg = app.run(`(() => { const p = { innerHTML: '' }; rotorImgFallback({ parentElement: p }, 'front'); return p.innerHTML; })()`);
+  assert.doesNotMatch(drilledSvg, /<line /);
+  assert.equal((drilledSvg.match(/<circle /g) || []).length, 20);
 });
